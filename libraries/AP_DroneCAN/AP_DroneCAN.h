@@ -32,6 +32,7 @@
 #include <canard/service_server.h>
 #include <stdio.h>
 #include "AP_DroneCAN_DNA_Server.h"
+#include "AP_DroneCAN_SednaInfo.h"
 #include <canard.h>
 #include <dronecan_msgs.h>
 #include <AP_SerialManager/AP_SerialManager_config.h>
@@ -379,7 +380,7 @@ private:
     Canard::Server<uavcan_protocol_GetNodeInfoRequest> node_info_server{canard_iface, node_info_req_cb};
     uavcan_protocol_GetNodeInfoResponse node_info_rsp;
 
-#if AP_SCRIPTING_ENABLED
+#if AP_SCRIPTING_ENABLED || AP_DRONECAN_SEDNA_INFO_ENABLED
     Canard::ObjCallback<AP_DroneCAN, dronecan_protocol_FlexDebug> FlexDebug_cb{this, &AP_DroneCAN::handle_FlexDebug};
     Canard::Subscriber<dronecan_protocol_FlexDebug> FlexDebug_listener{FlexDebug_cb, _driver_index};
 #endif
@@ -449,8 +450,10 @@ private:
     void handle_param_save_response(const CanardRxTransfer& transfer, const uavcan_protocol_param_ExecuteOpcodeResponse& rsp);
     void handle_node_info_request(const CanardRxTransfer& transfer, const uavcan_protocol_GetNodeInfoRequest& req);
 
-#if AP_SCRIPTING_ENABLED
+#if AP_SCRIPTING_ENABLED || AP_DRONECAN_SEDNA_INFO_ENABLED
     void handle_FlexDebug(const CanardRxTransfer& transfer, const dronecan_protocol_FlexDebug& msg);
+#endif
+#if AP_SCRIPTING_ENABLED
     struct FlexDebug {
         struct FlexDebug *next;
         uint32_t timestamp_us;

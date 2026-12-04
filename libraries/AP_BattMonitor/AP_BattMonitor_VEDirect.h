@@ -110,6 +110,13 @@ private:
     // health timer
     uint32_t _last_good_block_ms = 0;
     
+    // MPPT identity, as received (upper-cased); _mppt_data.ident is built from them
+    char _pid[12] = {};
+    char _fw[12] = {};
+    char _fwe[12] = {};
+    char _ser[24] = {};
+    void update_ident();
+
     // MPPT telemetry
     AP_BattMonitor::MPPT_Data _mppt_data{};
 };

@@ -1580,12 +1580,18 @@ bool AP_DroneCAN::is_esc_data_index_valid(const uint8_t index) {
     return true;
 }
 
-#if AP_SCRIPTING_ENABLED
+#if AP_SCRIPTING_ENABLED || AP_DRONECAN_SEDNA_INFO_ENABLED
 /*
-  handle FlexDebug message, holding a copy locally for a lua script to access
+  handle FlexDebug message: the Sedna MPPT identity (AP_DroneCAN_SednaInfo),
+  and a copy held locally for a lua script to access
  */
 void AP_DroneCAN::handle_FlexDebug(const CanardRxTransfer& transfer, const dronecan_protocol_FlexDebug &msg)
 {
+#if AP_DRONECAN_SEDNA_INFO_ENABLED
+    AP_DroneCAN_SednaInfo::handle_flex_debug(transfer.source_node_id, msg);
+#endif
+
+#if AP_SCRIPTING_ENABLED
     if (!option_is_set(Options::ENABLE_FLEX_DEBUG)) {
         return;
     }
@@ -1613,8 +1619,12 @@ void AP_DroneCAN::handle_FlexDebug(const CanardRxTransfer& transfer, const drone
 
     // link into the list
     flexDebug_list = p;
+#endif // AP_SCRIPTING_ENABLED
 }
 
+#endif // AP_SCRIPTING_ENABLED || AP_DRONECAN_SEDNA_INFO_ENABLED
+
+#if AP_SCRIPTING_ENABLED
 /*
   get the last FlexDebug message from a node
  */

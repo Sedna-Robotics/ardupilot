@@ -116,5 +116,6 @@ enum ap_message : uint8_t {
     MSG_FLIGHT_INFORMATION             = 100,
 #endif
     MSG_MPPT_STATUS                    = 101,
+    MSG_UAVCAN_NODE_INFO               = 102,  // Sedna: Warden ESC and MPPT identity, on request only
     MSG_LAST // MSG_LAST must be the last entry in this enum
 };

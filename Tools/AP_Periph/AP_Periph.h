@@ -264,6 +264,7 @@ public:
         uint32_t last_read_ms;
         uint32_t last_can_send_ms;
         uint32_t last_mppt_send_ms;
+        uint32_t last_mppt_ident_send_ms;
     } battery;
 #endif
 
