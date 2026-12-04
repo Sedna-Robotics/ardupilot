@@ -339,6 +339,49 @@ void AP_BattMonitor_VEDirect::decode_field(const char* label, const char* value)
         return;
     }
 
-    // Unknown labels fall through; stored in _extra for debugging/telemetry.
+    // Identity: product id, firmware version (FW "164", or FWE "0164FF" on
+    // newer firmware) and serial number, reported to the Cube in FlexDebug
+    char *ident_field = nullptr;
+    size_t ident_size = 0;
+    if (!strcmp(label, "PID")) {
+        ident_field = _pid; ident_size = sizeof(_pid);
+    } else if (!strcmp(label, "FW")) {
+        ident_field = _fw; ident_size = sizeof(_fw);
+    } else if (!strcmp(label, "FWE")) {
+        ident_field = _fwe; ident_size = sizeof(_fwe);
+    } else if (!strcmp(label, "SER#")) {
+        ident_field = _ser; ident_size = sizeof(_ser);
+    }
+    if (ident_field != nullptr && strncmp(ident_field, value, ident_size) != 0) {
+        strncpy(ident_field, value, ident_size - 1);
+        ident_field[ident_size - 1] = '\0';
+        update_ident();
+    }
+
+    // Other labels are ignored.
+}
+
+void AP_BattMonitor_VEDirect::update_ident()
+{
+    char pid[12] = "";
+    if (_pid[0] != '\0') {
+        // "0XA075" after upper-casing: normalise to "0xA075"
+        hal.util->snprintf(pid, sizeof(pid), "0x%04X", unsigned(strtoul(_pid, nullptr, 16)));
+    }
+    const char *fw = _fw[0] != '\0' ? _fw : _fwe;
+    char *out = _mppt_data.ident;
+    const size_t size = sizeof(_mppt_data.ident);
+    size_t n = 0;
+    const auto add = [&](const char *key, const char *value) {
+        if (value[0] == '\0' || n >= size - 1) {
+            return;
+        }
+        const int w = hal.util->snprintf(out + n, size - n, "%s%s=%s", n > 0 ? " " : "", key, value);
+        n = (w < 0) ? n : MIN(size - 1, n + size_t(w));
+    };
+    out[0] = '\0';
+    add("PID", pid);
+    add("FW", fw);
+    add("SER", _ser);
 }
 #endif // AP_BATTERY_VEDIRECT_ENABLED

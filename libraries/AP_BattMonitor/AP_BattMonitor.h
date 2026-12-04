@@ -119,6 +119,7 @@ public:
         bool     load_on;             // Load output state (LOAD)
         bool     relay_on;            // Relay state (RELAY)
         uint8_t  off_reason;          // Off reason code (OR)
+        char     ident[48];           // "PID=0xA075 FW=164 SER=HQ2209ABCDE" (PID, FW or FWE, SER#); "" until seen
         uint32_t last_update_ms;      // Last update timestamp
         bool     valid;               // Data validity flag
     };

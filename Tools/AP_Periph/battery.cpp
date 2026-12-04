@@ -7,6 +7,7 @@
  */
 
 #include <dronecan_msgs.h>
+#include <AP_DroneCAN/AP_DroneCAN_SednaInfo.h>  // AP_DRONECAN_SEDNA_MPPT_FLEXDEBUG_ID
 
 extern const AP_HAL::HAL &hal;
 
@@ -177,6 +178,22 @@ void AP_Periph_FW::can_mppt_update(void)
         // Check for stale data (5 seconds timeout)
         if (now_ms - mppt_data.last_update_ms > 5000) {
             continue;
+        }
+
+        // Sedna: the MPPT's identity for the Cube (AP_DroneCAN_SednaInfo), every 5 s
+        if (mppt_data.ident[0] != '\0' && now_ms - battery.last_mppt_ident_send_ms >= 5000) {
+            battery.last_mppt_ident_send_ms = now_ms;
+            dronecan_protocol_FlexDebug dbg {};
+            dbg.id = AP_DRONECAN_SEDNA_MPPT_FLEXDEBUG_ID;
+            dbg.u8.len = strnlen(mppt_data.ident, sizeof(mppt_data.ident));
+            memcpy(dbg.u8.data, mppt_data.ident, dbg.u8.len);
+            uint8_t dbg_buffer[DRONECAN_PROTOCOL_FLEXDEBUG_MAX_SIZE];
+            const uint16_t dbg_size = dronecan_protocol_FlexDebug_encode(&dbg, dbg_buffer, !periph.canfdout());
+            canard_broadcast(DRONECAN_PROTOCOL_FLEXDEBUG_SIGNATURE,
+                            DRONECAN_PROTOCOL_FLEXDEBUG_ID,
+                            CANARD_TRANSFER_PRIORITY_LOW,
+                            &dbg_buffer[0],
+                            dbg_size);
         }
 
         mppt_Stream pkt {};

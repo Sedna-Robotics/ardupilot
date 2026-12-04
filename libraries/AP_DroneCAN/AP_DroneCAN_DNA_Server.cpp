@@ -372,6 +372,9 @@ void AP_DroneCAN_DNA_Server::handleNodeInfo(const CanardRxTransfer& transfer, co
     if (transfer.source_node_id > MAX_NODE_ID || transfer.source_node_id == 0) {
         return;
     }
+#if AP_DRONECAN_SEDNA_INFO_ENABLED
+    AP_DroneCAN_SednaInfo::handle_node_info(transfer.source_node_id, rsp);
+#endif
     /*
       if we haven't logged this node then log it now
      */

@@ -74,6 +74,7 @@
 #include "MissionItemProtocol_Fence.h"
 
 #include <AP_CANManager/AP_MAVLinkCAN.h>
+#include <AP_DroneCAN/AP_DroneCAN_SednaInfo.h>
 
 #include <AP_Notify/AP_Notify.h>
 #include <AP_Vehicle/AP_Vehicle_config.h>
@@ -443,6 +444,19 @@ bool GCS_MAVLINK::send_battery_status()
     }
     return true;
 }
+
+#if AP_DRONECAN_SEDNA_INFO_ENABLED
+// send the Warden ESC's node info, with the MPPT identity in its name
+// (AP_DroneCAN_SednaInfo); nothing until an ESC has been seen
+void GCS_MAVLINK::send_uavcan_node_info()
+{
+    mavlink_uavcan_node_info_t msg;
+    if (!AP_DroneCAN_SednaInfo::get_node_info(msg)) {
+        return;
+    }
+    mavlink_msg_uavcan_node_info_send_struct(chan, &msg);
+}
+#endif
 
 // send MPPT status
 void GCS_MAVLINK::send_mppt_status()
@@ -1280,6 +1294,9 @@ ap_message GCS_MAVLINK::mavlink_id_to_ap_message_id(const uint32_t mavlink_id) c
         { MAVLINK_MSG_ID_AVAILABLE_MODES_MONITOR, MSG_AVAILABLE_MODES_MONITOR},
 #if AP_MAVLINK_MSG_FLIGHT_INFORMATION_ENABLED
         { MAVLINK_MSG_ID_FLIGHT_INFORMATION, MSG_FLIGHT_INFORMATION},
+#endif
+#if AP_DRONECAN_SEDNA_INFO_ENABLED
+        { MAVLINK_MSG_ID_UAVCAN_NODE_INFO, MSG_UAVCAN_NODE_INFO},
 #endif
     };
 
@@ -6536,6 +6553,13 @@ bool GCS_MAVLINK::try_send_message(const enum ap_message id)
         send_mppt_status();
         break;
 #endif // AP_BATTERY_ENABLED
+
+#if AP_DRONECAN_SEDNA_INFO_ENABLED
+    case MSG_UAVCAN_NODE_INFO:
+        CHECK_PAYLOAD_SIZE(UAVCAN_NODE_INFO);
+        send_uavcan_node_info();
+        break;
+#endif
 
 #if AP_AHRS_ENABLED
     case MSG_EKF_STATUS_REPORT:
