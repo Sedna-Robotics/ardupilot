@@ -161,8 +161,10 @@ void AP_AIS_SRT::send_heading(uint32_t now_ms)
     if (now_ms - _last_heading_ms < HEADING_INTERVAL_MS) {
         return;
     }
+    // the heading the vehicle is publishing (VFR_HUD/GLOBAL_POSITION_INT), as
+    // interface-ais sent; AHRS health also covers sensors that do not affect yaw
     const AP_AHRS &ahrs = AP::ahrs();
-    if (!ahrs.healthy()) {
+    if (!ahrs.initialised()) {
         return;
     }
     _last_heading_ms = now_ms;
