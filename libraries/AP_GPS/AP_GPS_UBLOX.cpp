@@ -22,6 +22,10 @@
 
 #if AP_GPS_UBLOX_ENABLED
 
+#if AP_GPS_UBLOX_CFGV2_ENABLED
+#include "AP_GPS_UBLOX_CFGv2.h"
+#endif
+
 #include "AP_GPS.h"
 #include <AP_HAL/Util.h>
 #include <AP_Logger/AP_Logger.h>
@@ -49,6 +53,9 @@
 
 // debug VALGET/VALSET configuration
 #define UBLOX_CFG_DEBUGGING 0
+
+// debug CFGv2 configuration
+#define UBLOX_CFGV2_DEBUGGING 0
 
 extern const AP_HAL::HAL& hal;
 
@@ -91,6 +98,19 @@ extern const AP_HAL::HAL& hal;
  # define CFG_Debug(fmt, args ...)
 #endif
 
+#if UBLOX_CFGV2_DEBUGGING
+#if defined(HAL_BUILD_AP_PERIPH)
+ extern "C" {
+   void can_printf(const char *fmt, ...);
+ }
+ # define CFGv2_Debug(fmt, args ...)  do {can_printf("%s:%d: " fmt "\n", __FUNCTION__, __LINE__, ## args);} while(0)
+#else
+ # define CFGv2_Debug(fmt, args ...)  do {hal.console->printf("%s:%d: " fmt "\n", __FUNCTION__, __LINE__, ## args); hal.scheduler->delay(1); } while(0)
+#endif
+#else
+ # define CFGv2_Debug(fmt, args ...)
+#endif
+
 AP_GPS_UBLOX::AP_GPS_UBLOX(AP_GPS &_gps,
                            AP_GPS::Params &_params,
                            AP_GPS::GPS_State &_state,
@@ -98,6 +118,9 @@ AP_GPS_UBLOX::AP_GPS_UBLOX(AP_GPS &_gps,
                            AP_GPS::GPS_Role _role) :
     AP_GPS_Backend(_gps, _params, _state, _port),
     role(_role)
+#if AP_GPS_UBLOX_CFGV2_ENABLED
+    ,_cfg_v2(*this)
+#endif
 {
     // stop any config strings that are pending
     gps.send_blob_start(state.instance, nullptr, 0);
@@ -132,139 +155,6 @@ AP_GPS_UBLOX::~AP_GPS_UBLOX()
 
     free(config_GNSS);
 }
-
-#if GPS_MOVING_BASELINE
-/*
-  config for F9 GPS in moving baseline base role
-  See ZED-F9P integration manual section 3.1.5.6.1
- */
-const AP_GPS_UBLOX::config_list AP_GPS_UBLOX::config_MB_Base_uart1[] {
- { ConfigKey::CFG_UART1OUTPROT_RTCM3X, 1},
- { ConfigKey::CFG_UART2OUTPROT_RTCM3X, 0},
- { ConfigKey::MSGOUT_UBX_NAV_RELPOSNED_UART1, 0},
- { ConfigKey::MSGOUT_UBX_NAV_RELPOSNED_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE4072_0_UART1, RTK_MB_RTCM_RATE},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE4072_1_UART1, RTK_MB_RTCM_RATE},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1077_UART1, RTK_MB_RTCM_RATE},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1087_UART1, RTK_MB_RTCM_RATE},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1097_UART1, RTK_MB_RTCM_RATE},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1127_UART1, RTK_MB_RTCM_RATE},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1230_UART1, RTK_MB_RTCM_RATE},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE4072_0_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE4072_1_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1077_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1087_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1097_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1127_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1230_UART2, 0},
-};
-
-const AP_GPS_UBLOX::config_list AP_GPS_UBLOX::config_MB_Base_uart2[] {
- { ConfigKey::CFG_UART2_ENABLED, 1},
- { ConfigKey::CFG_UART2_BAUDRATE, 460800},
- { ConfigKey::CFG_UART2OUTPROT_RTCM3X, 1},
- { ConfigKey::CFG_UART1OUTPROT_RTCM3X, 0},
- { ConfigKey::CFG_UART1INPROT_RTCM3X, 1},
- { ConfigKey::MSGOUT_UBX_NAV_RELPOSNED_UART2, 0},
- { ConfigKey::MSGOUT_UBX_NAV_RELPOSNED_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE4072_0_UART2, RTK_MB_RTCM_RATE},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE4072_1_UART2, RTK_MB_RTCM_RATE},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1077_UART2, RTK_MB_RTCM_RATE},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1087_UART2, RTK_MB_RTCM_RATE},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1097_UART2, RTK_MB_RTCM_RATE},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1127_UART2, RTK_MB_RTCM_RATE},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1230_UART2, RTK_MB_RTCM_RATE},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE4072_0_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE4072_1_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1077_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1087_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1097_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1127_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1230_UART1, 0},
-};
-
-
-/*
-  config for F9 GPS in moving baseline rover role
-  See ZED-F9P integration manual section 3.1.5.6.1.
-  Note that we list the RTCM msg types as 0 to prevent getting RTCM
-  data from a GPS previously configured as a base
- */
-const AP_GPS_UBLOX::config_list AP_GPS_UBLOX::config_MB_Rover_uart1[] {
- { ConfigKey::CFG_UART2OUTPROT_RTCM3X, 0},
- { ConfigKey::CFG_UART1INPROT_RTCM3X, 1},
- { ConfigKey::CFG_UART2INPROT_RTCM3X, 0},
- { ConfigKey::MSGOUT_UBX_NAV_RELPOSNED_UART1, 1},
- { ConfigKey::MSGOUT_UBX_NAV_RELPOSNED_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE4072_0_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE4072_1_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1077_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1087_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1097_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1127_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1230_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE4072_0_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE4072_1_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1077_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1087_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1097_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1127_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1230_UART2, 0},
-};
-
-const AP_GPS_UBLOX::config_list AP_GPS_UBLOX::config_MB_Rover_uart2[] {
- { ConfigKey::CFG_UART2_ENABLED, 1},
- { ConfigKey::CFG_UART2_BAUDRATE, 460800},
- { ConfigKey::CFG_UART2OUTPROT_RTCM3X, 0},
- { ConfigKey::CFG_UART2INPROT_RTCM3X, 1},
- { ConfigKey::CFG_UART1INPROT_RTCM3X, 0},
- { ConfigKey::MSGOUT_UBX_NAV_RELPOSNED_UART1, 1},
- { ConfigKey::MSGOUT_UBX_NAV_RELPOSNED_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE4072_0_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE4072_1_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1077_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1087_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1097_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1127_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1230_UART2, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE4072_0_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE4072_1_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1077_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1087_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1097_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1127_UART1, 0},
- { ConfigKey::MSGOUT_RTCM_3X_TYPE1230_UART1, 0},
-};
-#endif // GPS_MOVING_BASELINE
-
-/*
-  config changes for M10
-  we need to use B1C not B1 signal for Beidou on M10 to allow solid 5Hz,
-  and also disable Glonass and enable QZSS
- */
-const AP_GPS_UBLOX::config_list AP_GPS_UBLOX::config_M10[] {
- { ConfigKey::CFG_SIGNAL_BDS_ENA, 1},
- { ConfigKey::CFG_SIGNAL_BDS_B1_ENA, 0},
- { ConfigKey::CFG_SIGNAL_BDS_B1C_ENA, 1},
- { ConfigKey::CFG_SIGNAL_GLO_ENA, 0},
- { ConfigKey::CFG_SIGNAL_QZSS_ENA, 1},
- { ConfigKey::CFG_SIGNAL_QZSS_L1CA_ENA, 1},
- { ConfigKey::CFG_SIGNAL_QZSS_L1S_ENA, 1},
- { ConfigKey::CFG_NAVSPG_DYNMODEL, 8}, // Air < 4g
-};
-
-
-/*
-  config changes for L5 modules
-*/
-const AP_GPS_UBLOX::config_list AP_GPS_UBLOX::config_L5_ovrd_ena[] {
-    {ConfigKey::CFG_SIGNAL_L5_HEALTH_OVRD, 1},
-    {ConfigKey::CFG_SIGNAL_GPS_L5_ENA, 1},
-};
-
-const AP_GPS_UBLOX::config_list AP_GPS_UBLOX::config_L5_ovrd_dis[] {
-    {ConfigKey::CFG_SIGNAL_L5_HEALTH_OVRD, 0},
-};
 
 void
 AP_GPS_UBLOX::_request_next_config(void)
@@ -392,7 +282,7 @@ AP_GPS_UBLOX::_request_next_config(void)
             _next_message--;
         }
 #else
-        _unconfigured_messages & = ~CONFIG_RATE_RAW;
+        _unconfigured_messages &= ~CONFIG_RATE_RAW;
 #endif
         break;
     case STEP_RAWX:
@@ -403,7 +293,7 @@ AP_GPS_UBLOX::_request_next_config(void)
             _next_message--;
         }
 #else
-        _unconfigured_messages & = ~CONFIG_RATE_RAW;
+        _unconfigured_messages &= ~CONFIG_RATE_RAW;
 #endif
         break;
     case STEP_VERSION:
@@ -415,7 +305,7 @@ AP_GPS_UBLOX::_request_next_config(void)
         break;
     case STEP_TMODE:
         if (supports_F9_config()) {
-            if (!_configure_valget(ConfigKey::TMODE_MODE)) {
+            if (!_configure_valget(ConfigKey::CFG_TMODE_MODE)) {
                 _next_message--;
             }
         }
@@ -423,10 +313,10 @@ AP_GPS_UBLOX::_request_next_config(void)
     case STEP_RTK_MOVBASE:
 #if GPS_MOVING_BASELINE
         if (supports_F9_config()) {
-            static_assert(sizeof(active_config.done_mask)*8 >= ARRAY_SIZE(config_MB_Base_uart1), "done_mask too small, base1");
-            static_assert(sizeof(active_config.done_mask)*8 >= ARRAY_SIZE(config_MB_Base_uart2), "done_mask too small, base2");
-            static_assert(sizeof(active_config.done_mask)*8 >= ARRAY_SIZE(config_MB_Rover_uart1), "done_mask too small, rover1");
-            static_assert(sizeof(active_config.done_mask)*8 >= ARRAY_SIZE(config_MB_Rover_uart2), "done_mask too small, rover2");
+            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(config_MB_Base_uart1), "done_mask too small, base1");
+            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(config_MB_Base_uart2), "done_mask too small, base2");
+            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(config_MB_Rover_uart1), "done_mask too small, rover1");
+            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(config_MB_Rover_uart2), "done_mask too small, rover2");
             if (role == AP_GPS::GPS_ROLE_MB_BASE) {
                 const config_list *list = mb_use_uart2()?config_MB_Base_uart2:config_MB_Base_uart1;
                 uint8_t list_length = mb_use_uart2()?ARRAY_SIZE(config_MB_Base_uart2):ARRAY_SIZE(config_MB_Base_uart1);
@@ -498,6 +388,7 @@ AP_GPS_UBLOX::_request_next_config(void)
             // special handling of M10 config
             const config_list *list = config_M10;
             const uint8_t list_length = ARRAY_SIZE(config_M10);
+            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(config_M10), "done_mask too small, M10");
             Debug("Sending M10 settings");
             if (!_configure_config_set(list, list_length, CONFIG_M10, UBX_VALSET_LAYER_RAM | UBX_VALSET_LAYER_BBR)) {
                 _next_message--;
@@ -510,12 +401,14 @@ AP_GPS_UBLOX::_request_next_config(void)
         if (supports_l5 && option_set(AP_GPS::DriverOptions::GPSL5HealthOverride)) {
             const config_list *list = config_L5_ovrd_ena;
             const uint8_t list_length = ARRAY_SIZE(config_L5_ovrd_ena);
+            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(config_L5_ovrd_ena), "done_mask too small, L5 enable");
             if (!_configure_config_set(list, list_length, CONFIG_L5, UBX_VALSET_LAYER_RAM | UBX_VALSET_LAYER_BBR)) {
                 _next_message--;
             }
         } else if (supports_l5 && !option_set(AP_GPS::DriverOptions::GPSL5HealthOverride)) {
             const config_list *list = config_L5_ovrd_dis;
             const uint8_t list_length = ARRAY_SIZE(config_L5_ovrd_dis);
+            static_assert(sizeof(active_config.done_mask)*8 > ARRAY_SIZE(config_L5_ovrd_dis), "done_mask too small, L5 disable");
             if (!_configure_config_set(list, list_length, CONFIG_L5, UBX_VALSET_LAYER_RAM | UBX_VALSET_LAYER_BBR)) {
                 _next_message--;
             }
@@ -621,7 +514,12 @@ AP_GPS_UBLOX::_verify_rate(uint8_t msg_class, uint8_t msg_id, uint8_t rate) {
     // coming in at wrong rate; try to configure it
     _configure_message_rate(msg_class, msg_id, desired_rate);
     _unconfigured_messages |= config_msg_id;
-    _cfg_needs_save = true;
+    // the initialisation blob enables NAV-SOL on every boot, so its
+    // rate being wrong doesn't mean the saved configuration is.
+    // _save_cfg() disables NAV-SOL before saving
+    if (config_msg_id != CONFIG_RATE_SOL) {
+        _cfg_needs_save = true;
+    }
 }
 
 // Requests the ublox driver to identify what port we are using to communicate
@@ -650,9 +548,15 @@ AP_GPS_UBLOX::read(void)
 {
     bool parsed = false;
     uint32_t millis_now = AP_HAL::millis();
-
+#if AP_GPS_UBLOX_CFGV2_ENABLED
+    _cfg_v2.update();
+#endif
     // walk through the gps configuration at 1 message per second
-    if (millis_now - _last_config_time >= _delay_time) {
+    if (millis_now - _last_config_time >= _delay_time
+#if AP_GPS_UBLOX_CFGV2_ENABLED
+        && _cfg_v2.using_legacy_config()
+#endif
+    ) {
         _request_next_config();
         _last_config_time = millis_now;
         if (_unconfigured_messages) {
@@ -711,6 +615,12 @@ AP_GPS_UBLOX::read(void)
 #endif
 
 	reset:
+#if AP_GPS_UBLOX_CFGV2_ENABLED
+        if (_step == 0) {
+            // reset the valget state machine
+            _cfg_v2.process_valget_complete(false);
+        }
+#endif
         switch(_step) {
 
         // Message preamble detection
@@ -764,7 +674,11 @@ AP_GPS_UBLOX::read(void)
             _ck_b += (_ck_a += data);                   // checksum byte
 
             _payload_length += (uint16_t)(data<<8);
-            if (_payload_length > sizeof(_buffer)) {
+            if ((_payload_length > sizeof(_buffer))
+#if AP_GPS_UBLOX_CFGV2_ENABLED
+            && !(_class == CLASS_CFG || _msg_id == MSG_CFG_VALGET)
+#endif
+            ) {
                 Debug("large payload %u", (unsigned)_payload_length);
                 // assume any payload bigger then what we know about is noise
                 _payload_length = 0;
@@ -782,6 +696,12 @@ AP_GPS_UBLOX::read(void)
         //
         case 6:
             _ck_b += (_ck_a += data);                   // checksum byte
+#if AP_GPS_UBLOX_CFGV2_ENABLED
+            if (_class == CLASS_CFG && _msg_id == MSG_CFG_VALGET) {
+                CFGv2_Debug("V2 VALGET byte %u/%u: 0x%02x\n", (unsigned)_payload_counter, (unsigned)_payload_length, data);
+                _cfg_v2.process_valget_byte(data);
+            }
+#endif
             if (_payload_counter < sizeof(_buffer)) {
                 _buffer[_payload_counter] = data;
             }
@@ -796,6 +716,11 @@ AP_GPS_UBLOX::read(void)
             if (_ck_a != data) {
                 Debug("bad cka %x should be %x", data, _ck_a);
                 _step = 0;
+#if AP_GPS_UBLOX_CFGV2_ENABLED
+                if (_class == CLASS_CFG && _msg_id == MSG_CFG_VALGET) {
+                    _cfg_v2.process_valget_complete(false);
+                }
+#endif
 				goto reset;
             }
             break;
@@ -803,6 +728,11 @@ AP_GPS_UBLOX::read(void)
             _step = 0;
             if (_ck_b != data) {
                 Debug("bad ckb %x should be %x", data, _ck_b);
+#if AP_GPS_UBLOX_CFGV2_ENABLED
+                if (_class == CLASS_CFG && _msg_id == MSG_CFG_VALGET) {
+                    _cfg_v2.process_valget_complete(false);
+                }
+#endif
                 break;                                                  // bad checksum
             }
 
@@ -810,6 +740,11 @@ AP_GPS_UBLOX::read(void)
             if (rtcm3_parser) {
                 // this is a uBlox packet, discard any partial RTCMv3 state
                 rtcm3_parser->reset();
+            }
+#endif
+#if AP_GPS_UBLOX_CFGV2_ENABLED
+            if (_class == CLASS_CFG && _msg_id == MSG_CFG_VALGET) {
+                _cfg_v2.process_valget_complete(true);
             }
 #endif
             if (_parse_gps()) {
@@ -867,6 +802,48 @@ void AP_GPS_UBLOX::log_mon_hw2(void)
     AP::logger().WriteBlock(&pkt, sizeof(pkt));
 #endif
 }
+
+#if HAL_LOGGING_ENABLED && AP_GPS_UBLOX_CFGV2_ENABLED
+void AP_GPS_UBLOX::log_mon_rf(void)
+{
+    if (!should_log()) {
+        return;
+    }
+    // Use structured buffer
+    const ubx_mon_rf &rf = _buffer.mon_rf;
+    const uint8_t version = rf.version;
+    const uint8_t nBlocks = rf.nBlocks;
+    if (version != 0 || nBlocks == 0) {
+        return;
+    }
+    const ubx_mon_rf_block &blk0 = rf.blocks[0];
+
+    // Fill UBX1 with RF noise and AGC-like info
+    const struct log_Ubx1 pkt1 {
+        LOG_PACKET_HEADER_INIT(LOG_GPS_UBX1_MSG),
+        time_us    : AP_HAL::micros64(),
+        instance   : state.instance,
+        noisePerMS : blk0.noisePerMS,
+        jamInd     : uint8_t(blk0.flags & 0x03U), // jammingState per spec (0..3)
+        aPower     : blk0.antPower,
+        agcCnt     : blk0.agcCnt,
+        config     : 0, // not used for CFGv2
+    };
+    AP::logger().WriteBlock(&pkt1, sizeof(pkt1));
+
+    // Fill UBX2 with I/Q imbalance and magnitudes
+    const struct log_Ubx2 pkt2 {
+        LOG_PACKET_HEADER_INIT(LOG_GPS_UBX2_MSG),
+        time_us   : AP_HAL::micros64(),
+        instance  : state.instance,
+        ofsI      : blk0.ofsI,
+        magI      : blk0.magI,
+        ofsQ      : blk0.ofsQ,
+        magQ      : blk0.magQ,
+    };
+    AP::logger().WriteBlock(&pkt2, sizeof(pkt2));
+}
+#endif  // HAL_LOGGING_ENABLED && AP_GPS_UBLOX_CFGV2_ENABLED
 
 #if UBLOX_TIM_TM2_LOGGING
 void AP_GPS_UBLOX::log_tim_tm2(void)
@@ -1037,7 +1014,11 @@ int8_t AP_GPS_UBLOX::find_active_config_index(ConfigKey key) const
 }
 
 bool
+#if AP_GPS_UBLOX_CFGV2_ENABLED
+AP_GPS_UBLOX::_legacy_config_update(void)
+#else
 AP_GPS_UBLOX::_parse_gps(void)
+#endif
 {
     if (_class == CLASS_ACK) {
         Debug("ACK %u", (unsigned)_msg_id);
@@ -1200,7 +1181,7 @@ AP_GPS_UBLOX::_parse_gps(void)
                 for(int i = 0; i < _buffer.gnss.numConfigBlocks; i++) {
                     // Reserve an equal portion of channels for all enabled systems that supports it
                     if(params.gnss_mode & (1 << _buffer.gnss.configBlock[i].gnssId)) {
-                        if(GNSS_SBAS !=_buffer.gnss.configBlock[i].gnssId && (_hardware_generation > UBLOX_M8 || GNSS_GALILEO !=_buffer.gnss.configBlock[i].gnssId)) {
+                        if(GNSS_SBAS !=_buffer.gnss.configBlock[i].gnssId && (_hardware_generation > UBLOX_M8 || GNSS_GAL !=_buffer.gnss.configBlock[i].gnssId)) {
                             _buffer.gnss.configBlock[i].resTrkCh = (_buffer.gnss.numTrkChHw - 3) / (gnssCount * 2);
                             _buffer.gnss.configBlock[i].maxTrkCh = _buffer.gnss.numTrkChHw;
                         } else {
@@ -1208,7 +1189,7 @@ AP_GPS_UBLOX::_parse_gps(void)
                                 _buffer.gnss.configBlock[i].resTrkCh = 1;
                                 _buffer.gnss.configBlock[i].maxTrkCh = 3;
                             }
-                            if(GNSS_GALILEO ==_buffer.gnss.configBlock[i].gnssId) {
+                            if(GNSS_GAL ==_buffer.gnss.configBlock[i].gnssId) {
                                 _buffer.gnss.configBlock[i].resTrkCh = (_buffer.gnss.numTrkChHw - 3) / (gnssCount * 2);
                                 _buffer.gnss.configBlock[i].maxTrkCh = 8; //Per the M8 receiver description UBX-13003221 - R16, 4.1.1.3 it is not recommended to set the number of galileo channels higher then eight
                             }
@@ -1331,12 +1312,12 @@ AP_GPS_UBLOX::_parse_gps(void)
                 cfg_len -= 4;
                 cfg_data += 4;
                 switch (id) {
-                    case ConfigKey::TMODE_MODE: {
+                    case ConfigKey::CFG_TMODE_MODE: {
                         uint8_t mode = cfg_data[0];
                         if (mode != 0) {
                             // ask for mode 0, to disable TIME mode
                             mode = 0;
-                            _configure_valset(ConfigKey::TMODE_MODE, &mode);
+                            _configure_valset(ConfigKey::CFG_TMODE_MODE, &mode);
                             _cfg_needs_save = true;
                             _unconfigured_messages |= CONFIG_TMODE_MODE;
                         } else {
@@ -1397,6 +1378,22 @@ AP_GPS_UBLOX::_parse_gps(void)
         }
         }
     }
+#if AP_GPS_UBLOX_CFGV2_ENABLED
+        return true;
+}
+
+bool
+AP_GPS_UBLOX::_parse_gps(void)
+{
+    if (_legacy_cfg_supported && !gps.option_set(AP_GPS::ForceUBXConfigV2)) {
+        if (!_legacy_config_update()) {
+            return false;
+        }
+    }
+    // call again to parse any responses from CFGV2
+    _cfg_v2.update();
+
+#endif
 
     if (_class == CLASS_MON) {
         switch(_msg_id) {
@@ -1410,16 +1407,35 @@ AP_GPS_UBLOX::_parse_gps(void)
                 log_mon_hw2();  
             }
             break;
+#if HAL_LOGGING_ENABLED && AP_GPS_UBLOX_CFGV2_ENABLED
+        case MSG_MON_RF:
+            // forward to logger when present
+            log_mon_rf();
+            break;
+#endif // HAL_LOGGING_ENABLED
         case MSG_MON_VER: {
             bool check_L1L5 = false;
             _have_version = true;
             strncpy(_version.hwVersion, _buffer.mon_ver.hwVersion, sizeof(_version.hwVersion));
             strncpy(_version.swVersion, _buffer.mon_ver.swVersion, sizeof(_version.swVersion));
-            void* mod = memmem(_buffer.mon_ver.extension, sizeof(_buffer.mon_ver.extension), "MOD=", 4);
-            if (mod != nullptr) {
-                strncpy(_module, (char*)mod+4, UBLOX_MODULE_LEN-1);
+            char* mod = (char*)memmem(_buffer.mon_ver.extension, sizeof(_buffer.mon_ver.extension), "MOD=", 4);
+#if AP_GPS_UBLOX_CFGV2_ENABLED
+            char* protver_end = _buffer.mon_ver.extension + sizeof(_buffer.mon_ver.extension);
+#endif
+            if (mod != nullptr
+#if AP_GPS_UBLOX_CFGV2_ENABLED
+                && (mod+4+UBLOX_MODULE_LEN-1) < protver_end
+#endif
+            ) {
+                strncpy(_module, mod+4, UBLOX_MODULE_LEN-1);
             }
-
+#if AP_GPS_UBLOX_CFGV2_ENABLED
+            char* prot = (char*)memmem(_buffer.mon_ver.extension, sizeof(_buffer.mon_ver.extension), "PROTVER=", 8);
+            if (prot != nullptr && (prot+8+UBLOX_PROTVER_LEN-1) < protver_end) {
+                Debug("Found PROTVER string %.20s", prot+8);
+                strncpy(_protver, prot+8, UBLOX_PROTVER_LEN-1);
+            }
+#endif
             GCS_SEND_TEXT(MAV_SEVERITY_INFO, 
                                              "u-blox %s%s%d HW: %s SW: %s",
                                              _module, mod != nullptr ? " " : "",
@@ -1618,8 +1634,8 @@ AP_GPS_UBLOX::_parse_gps(void)
 #if GPS_MOVING_BASELINE
     case MSG_RELPOSNED:
         {
-            if (role != AP_GPS::GPS_ROLE_MB_ROVER) {
-                // ignore RELPOSNED if not configured as a rover
+            if (role != AP_GPS::GPS_ROLE_MB_ROVER || _has_dual_antenna_heading) {
+                // ignore RELPOSNED if not configured as a rover, or if yaw comes from DAHEADING
                 break;
             }
             // note that we require the yaw to come from a fixed solution, not a float solution
@@ -1660,6 +1676,42 @@ AP_GPS_UBLOX::_parse_gps(void)
             }
         }
         break;
+
+#if AP_GPS_UBLOX_CFGV2_ENABLED
+    case MSG_DAHEADING:
+        if (_buffer.daheading.version == 2) {
+            // receiving this is enough to know yaw comes from DAHEADING, CFGv2
+            // doesn't identify the module with GPS_AUTO_CONFIG=0
+            _has_dual_antenna_heading = true;
+            state.gps_yaw_configured = true;
+            // HDG 2.0x firmware: relPosN/E/D/Length in mm
+            _check_new_itow(_buffer.daheading.iTOW);
+            const uint32_t dah_valid = static_cast<uint32_t>(DAHEADING::relPosHeadingValid) |
+                                       static_cast<uint32_t>(DAHEADING::relPosValid) |
+                                       static_cast<uint32_t>(DAHEADING::gnssFixOK) |
+                                       static_cast<uint32_t>(DAHEADING::carrSolnFixed);
+            const uint32_t dah_invalid = static_cast<uint32_t>(DAHEADING::carrSolnFloat);
+            if (((_buffer.daheading.flags & dah_valid) == dah_valid) &&
+                ((_buffer.daheading.flags & dah_invalid) == 0)) {
+                // relPosLength/relPosD are in mm; multiply by 0.001 for metres
+                if (calculate_moving_base_yaw(_buffer.daheading.relPosHeading * 1e-5f,
+                                              _buffer.daheading.relPosLength * 0.001f,
+                                              _buffer.daheading.relPosD * 0.001f)) {
+                    state.have_gps_yaw_accuracy = true;
+                    state.gps_yaw_accuracy = _buffer.daheading.accHeading * 1e-5f;
+                    _last_daheading_ms = AP_HAL::millis();
+                }
+                state.relPosHeading = _buffer.daheading.relPosHeading * 1e-5f;
+                state.relPosLength  = _buffer.daheading.relPosLength * 0.001f;
+                state.relPosD       = _buffer.daheading.relPosD * 0.001f;
+                state.accHeading    = _buffer.daheading.accHeading * 1e-5f;
+                state.relposheading_ts = AP_HAL::millis();
+            } else {
+                state.have_gps_yaw_accuracy = false;
+            }
+        }
+        break;
+#endif // AP_GPS_UBLOX_CFGV2_ENABLED
 #endif // GPS_MOVING_BASELINE
 
     case MSG_PVT:
@@ -1840,15 +1892,23 @@ AP_GPS_UBLOX::_parse_gps(void)
     }
 
     if (state.have_gps_yaw) {
-        // when we are a rover we want to ensure we have both the new
-        // PVT and the new RELPOSNED message so that we give a
-        // consistent view
-        if (AP_HAL::millis() - _last_relposned_ms > 400) {
-            // we have stopped receiving valid RELPOSNED messages, disable yaw reporting
-            state.have_gps_yaw = false;
-        } else if (_last_relposned_itow != _last_pvt_itow) {
-            // wait until ITOW matches
-            return false;
+        if (_has_dual_antenna_heading) {
+            // X20D position might be the primary solution, don't hold it
+            // waiting for DAHEADING; just drop yaw once it goes stale
+            if (AP_HAL::millis() - _last_daheading_ms > 400) {
+                state.have_gps_yaw = false;
+            }
+        } else {
+            // when we are a rover we want to ensure we have both the new
+            // PVT and the new RELPOSNED message so that we give a
+            // consistent view
+            if (AP_HAL::millis() - _last_relposned_ms > 400) {
+                // we have stopped receiving valid RELPOSNED messages, disable yaw reporting
+                state.have_gps_yaw = false;
+            } else if (_last_relposned_itow != _last_pvt_itow) {
+                // wait until ITOW matches
+                return false;
+            }
         }
     }
 
@@ -2099,7 +2159,23 @@ AP_GPS_UBLOX::_save_cfg()
       saveMask: SAVE_CFG_ALL,
       loadMask: 0
     };
-    _send_message(CLASS_CFG, MSG_CFG_CFG, &save_cfg, sizeof(save_cfg));
+    // send both messages or neither
+    const uint16_t ubx_overhead = sizeof(struct ubx_header) + 2;
+    uint16_t space_needed = ubx_overhead + sizeof(save_cfg);
+    if (havePvtMsg) {
+        space_needed += ubx_overhead + sizeof(ubx_cfg_msg_rate);
+    }
+    if (port->txspace() < space_needed) {
+        return;
+    }
+    // don't save the NAV-SOL enabled by the initialisation blob; we
+    // may not yet have polled its rate and turned it off
+    if (havePvtMsg && !_configure_message_rate(CLASS_NAV, MSG_SOL, 0)) {
+        return;
+    }
+    if (!_send_message(CLASS_CFG, MSG_CFG_CFG, &save_cfg, sizeof(save_cfg))) {
+        return;
+    }
     _last_cfg_sent_time = AP_HAL::millis();
     _num_cfg_save_tries++;
     GCS_SEND_TEXT(MAV_SEVERITY_INFO,
@@ -2247,6 +2323,11 @@ bool AP_GPS_UBLOX::get_lag(float &lag_sec) const
     case UBLOX_F9:
     case UBLOX_M9:
     case UBLOX_M10:
+#if AP_GPS_UBLOX_CFGV2_ENABLED
+    case UBLOX_F10:
+    case UBLOX_F20:
+    case UBLOX_X20:
+#endif
         // F9 lag not verified yet from flight log, but likely to be at least
         // as good as M8
         lag_sec = 0.12f;
@@ -2354,6 +2435,7 @@ uint8_t AP_GPS_UBLOX::populate_F9_gnss(void)
         // QZSS and SBAS can only be enabled if GPS is enabled
 
         if (config_GNSS == nullptr) {
+            static_assert(sizeof(active_config.done_mask)*8 > UBLOX_MAX_GNSS_CONFIG_BLOCKS*3, "done_mask too small, GNSS");
             config_GNSS = (config_list*)calloc(UBLOX_MAX_GNSS_CONFIG_BLOCKS*3, sizeof(config_list));
         }
 
@@ -2374,7 +2456,7 @@ uint8_t AP_GPS_UBLOX::populate_F9_gnss(void)
                 config_GNSS[cfg_count++] = { ConfigKey::CFG_SIGNAL_SBAS_ENA, ena };
                 config_GNSS[cfg_count++] = { ConfigKey::CFG_SIGNAL_SBAS_L1CA_ENA, ena };
                 break;
-            case GNSS_GALILEO:
+            case GNSS_GAL:
                 config_GNSS[cfg_count++] = { ConfigKey::CFG_SIGNAL_GAL_ENA, ena };
                 config_GNSS[cfg_count++] = { ConfigKey::CFG_SIGNAL_GAL_E1_ENA, ena };
                 if (_hardware_variant == UBLOX_F9_ZED) {
@@ -2383,7 +2465,7 @@ uint8_t AP_GPS_UBLOX::populate_F9_gnss(void)
                     config_GNSS[cfg_count++] = { ConfigKey::CFG_SIGNAL_GAL_E5A_ENA, ena };
                 }
                 break;
-            case GNSS_BEIDOU:
+            case GNSS_BDS:
                 config_GNSS[cfg_count++] = { ConfigKey::CFG_SIGNAL_BDS_ENA, ena };
                 config_GNSS[cfg_count++] = { ConfigKey::CFG_SIGNAL_BDS_B1_ENA, ena };
                 if (_hardware_variant == UBLOX_F9_ZED) {
@@ -2392,7 +2474,7 @@ uint8_t AP_GPS_UBLOX::populate_F9_gnss(void)
                     config_GNSS[cfg_count++] = { ConfigKey::CFG_SIGNAL_BDS_B2A_ENA, ena };
                 }
                 break;
-            case GNSS_GLONASS:
+            case GNSS_GLO:
                 config_GNSS[cfg_count++] = { ConfigKey::CFG_SIGNAL_GLO_ENA, ena };
                 config_GNSS[cfg_count++] = { ConfigKey::CFG_SIGNAL_GLO_L1_ENA, ena };
                 if (_hardware_variant == UBLOX_F9_ZED) {
@@ -2420,7 +2502,11 @@ uint8_t AP_GPS_UBLOX::populate_F9_gnss(void)
 // return true if GPS is capable of F9 config
 bool AP_GPS_UBLOX::supports_F9_config(void) const
 {
-    return _hardware_generation == UBLOX_F9 || _hardware_generation == UBLOX_M10;
+    return _hardware_generation == UBLOX_F9 || _hardware_generation == UBLOX_M10
+#if AP_GPS_UBLOX_CFGV2_ENABLED
+    || _hardware_generation == UBLOX_F20 || _hardware_generation == UBLOX_X20
+#endif
+     ;
 }
 
 // return true if GPS is capable of F9 config
