@@ -100,11 +100,17 @@ MAV1_RAW_CTRL 0
 MAV1_RAW_SENS 2
 MAV1_RC_CHAN 2
 
-# --- GPS ---
-# AUTO: a DroneCAN GPS if one is on the bus, otherwise a serial GPS on the
-# GPS1 port (SERIAL3), e.g. a ZED-X20D dual-antenna receiver.  An X20D boat
-# also needs GPS1_MB_TYPE 1, GPS1_MB_OFS_X/Y/Z and EK3_SRC1_YAW 3 per boat.
+# --- GPS: either a DroneCAN GPS (e.g. Location One) or a ZED-X20D on GPS1 ---
+# GPS1_TYPE AUTO uses a DroneCAN GPS if one is on the bus, otherwise a serial
+# GPS on the GPS1 port (SERIAL3), e.g. a ZED-X20D dual-antenna receiver.
+# GPS1_MB_TYPE 1 lets the X20D's dual-antenna heading through; the DroneCAN
+# backend only reads it for a dual-antenna DroneCAN GPS, so a single-antenna
+# one is unaffected. EK3_SRC1_YAW 3 takes yaw from GPS heading when there is
+# one and falls back to the compass otherwise. Per boat on an X20D boat: the
+# antenna geometry GPS1_MB_OFS_X/Y/Z and GPS1_POS_X/Y/Z.
 GPS1_TYPE 1
+GPS1_MB_TYPE 1
+EK3_SRC1_YAW 3
 GPS1_POS_X 1.05
 GPS1_POS_Z 0.2
 GPS_AUTO_CONFIG 2
