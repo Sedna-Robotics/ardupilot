@@ -683,6 +683,23 @@ AP_GPS_Backend *AP_GPS::_detect_instance(const uint8_t instance)
         dstate->auto_detected_baud = false; // specified, not detected
         return NEW_NOTHROW AP_GPS_GSOF(*this, params[instance], state[instance], port);
 #endif //AP_GPS_GSOF_ENABLED
+#if AP_GPS_DRONECAN_ENABLED
+    case GPS_TYPE_AUTO: {
+        // AUTO also accepts a DroneCAN GPS, so one parameter set works
+        // whether a boat has a DroneCAN GPS or a serial GPS.  Serial
+        // detection is held off for a while after boot so a DroneCAN GPS
+        // is preferred when both are connected.
+        AP_GPS_Backend *dronecan_backend = AP_GPS_DroneCAN::probe(*this, state[instance]);
+        if (dronecan_backend != nullptr) {
+            dstate->auto_detected_baud = false; // specified, not detected
+            return dronecan_backend;
+        }
+        if (AP_HAL::millis() < AP_GPS_AUTO_DRONECAN_WAIT_MS) {
+            return nullptr;
+        }
+        break;
+    }
+#endif
     default:
         break;
     }

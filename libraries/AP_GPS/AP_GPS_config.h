@@ -129,3 +129,9 @@
 #ifndef GPS_MOVING_BASELINE
 #define GPS_MOVING_BASELINE GPS_MAX_RECEIVERS > 1
 #endif
+
+// GPS_TYPE AUTO waits this long after boot for a DroneCAN GPS before
+// detecting a serial GPS
+#ifndef AP_GPS_AUTO_DRONECAN_WAIT_MS
+#define AP_GPS_AUTO_DRONECAN_WAIT_MS 10000
+#endif
