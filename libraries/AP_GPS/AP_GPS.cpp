@@ -82,6 +82,7 @@ const uint32_t AP_GPS::_baudrates[] = {9600U, 115200U, 4800U, 19200U, 38400U, 57
 // right mode.
 const char AP_GPS::_initialisation_blob[] =
 #if AP_GPS_UBLOX_ENABLED
+    // enables NAV_SOL at rate 1 as well as setting 230400 baud
     UBLOX_SET_BINARY_230400
 #endif
 #if AP_GPS_SIRF_ENABLED
@@ -203,7 +204,7 @@ const AP_Param::GroupInfo AP_GPS::var_info[] = {
     // @Param: _AUTO_CONFIG
     // @DisplayName: Automatic GPS configuration
     // @Description: Controls if the autopilot should automatically configure the GPS based on the parameters and default settings
-    // @Values: 0:Disables automatic configuration,1:Enable automatic configuration for Serial GPSes only,2:Enable automatic configuration for DroneCAN as well
+    // @Values: 0:Disables automatic configuration,1:Enable automatic configuration for Serial GPSes only,2:Enable automatic configuration for DroneCAN as well,3:Clear all configurations not set by ardupilot (UBlox only)
     // @User: Advanced
     AP_GROUPINFO("_AUTO_CONFIG", 13, AP_GPS, _auto_config, 1),
 
@@ -239,7 +240,7 @@ const AP_Param::GroupInfo AP_GPS::var_info[] = {
     // @Param: _DRV_OPTIONS
     // @DisplayName: driver options
     // @Description: Additional backend specific options
-    // @Bitmask: 0:Use UART2 for moving baseline on ublox,1:Use base station for GPS yaw on SBF,2:Use baudrate 115200 on ublox,3:Use dedicated CAN port b/w GPSes for moving baseline,4:Use ellipsoid height instead of AMSL, 5:Override GPS satellite health of L5 band from L1 health, 6:Enable RTCM full parse even for a single channel, 7:Disable automatic full RTCM parsing when RTCM seen on more than one channel
+    // @Bitmask: 0:Use UART2 for moving baseline on ublox,1:Use base station for GPS yaw on SBF,2:Use baudrate 115200 on ublox,3:Use dedicated CAN port b/w GPSes for moving baseline,4:Use ellipsoid height instead of AMSL, 5:Override GPS satellite health of L5 band from L1 health, 6:Enable RTCM full parse even for a single channel, 7:Disable automatic full RTCM parsing when RTCM seen on more than one channel, 8:Force UBlox Config Get/Set for configuration then automatic configuration for Serial GPSes only
     // @User: Advanced
     AP_GROUPINFO("_DRV_OPTIONS", 22, AP_GPS, _driver_options, 0),
 
@@ -320,6 +321,11 @@ void AP_GPS::init()
 {
     // set the default for the first GPS according to define:
     params[0].type.set_default(HAL_GPS1_TYPE_DEFAULT);
+
+    // PARAMETER_CONVERSION - Added: Jan-2026
+    for (uint8_t i=0; i<GPS_MAX_RECEIVERS; i++) {
+        params[i].gnss_mode.convert_parameter_width(AP_PARAM_INT8);
+    }
 
     convert_parameters();
 
@@ -527,6 +533,7 @@ void AP_GPS::send_blob_start(uint8_t instance)
 
 #if AP_GPS_UBLOX_ENABLED
     if (type == GPS_TYPE_UBLOX && option_set(DriverOptions::UBX_Use115200)) {
+        // enables NAV_SOL at rate 1 as well as setting 115200 baud
         static const char blob[] = UBLOX_SET_BINARY_115200;
         send_blob_start(instance, blob, sizeof(blob));
         return;
@@ -540,7 +547,8 @@ void AP_GPS::send_blob_start(uint8_t instance)
         // we use 460800 when doing moving baseline as we need
         // more bandwidth. We don't do this if using UART2, as
         // in that case the RTCMv3 data doesn't go over the
-        // link to the flight controller
+        // link to the flight controller.  This blob also enables
+        // NAV_SOL at rate 1
         static const char blob[] = UBLOX_SET_BINARY_460800;
         send_blob_start(instance, blob, sizeof(blob));
         return;
@@ -675,6 +683,23 @@ AP_GPS_Backend *AP_GPS::_detect_instance(const uint8_t instance)
         dstate->auto_detected_baud = false; // specified, not detected
         return NEW_NOTHROW AP_GPS_GSOF(*this, params[instance], state[instance], port);
 #endif //AP_GPS_GSOF_ENABLED
+#if AP_GPS_DRONECAN_ENABLED
+    case GPS_TYPE_AUTO: {
+        // AUTO also accepts a DroneCAN GPS, so one parameter set works
+        // whether a boat has a DroneCAN GPS or a serial GPS.  Serial
+        // detection is held off for a while after boot so a DroneCAN GPS
+        // is preferred when both are connected.
+        AP_GPS_Backend *dronecan_backend = AP_GPS_DroneCAN::probe(*this, state[instance]);
+        if (dronecan_backend != nullptr) {
+            dstate->auto_detected_baud = false; // specified, not detected
+            return dronecan_backend;
+        }
+        if (AP_HAL::millis() < AP_GPS_AUTO_DRONECAN_WAIT_MS) {
+            return nullptr;
+        }
+        break;
+    }
+#endif
     default:
         break;
     }
