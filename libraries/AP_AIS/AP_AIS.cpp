@@ -34,7 +34,6 @@
 #include <AP_AHRS/AP_AHRS.h>
 #include <AP_Common/ExpandingString.h>
 #include <AC_Avoidance/AP_OADatabase.h>
-#include <AP_RTC/AP_RTC.h>
 
 extern const AP_HAL::HAL& hal;
 
@@ -262,7 +261,6 @@ void AP_AIS::update()
     if (AISType(_type.get()) == AISType::SRT) {
         _srt.update(now);
     }
-    evaluate_cpa(now);
 
     // remove expired items from the list
     const uint32_t timeout = _time_out * 1000;
@@ -287,7 +285,6 @@ void AP_AIS::send(mavlink_channel_t chan)
     if (AISType(_type.get()) == AISType::SRT) {
         _srt.send(chan);
     }
-    send_cpa(chan);
 
     const uint16_t list_size = _list.max_items();
     const uint32_t now =  AP_HAL::millis();
@@ -875,7 +872,7 @@ bool AP_AIS::decode_static_and_voyage_data(const char *payload)
 // Functions for decoding AIVDM payload bits
 
 // decode bits to a char array
-// remember our own MMSI from !AIVDO (excluded from avoidance and CPA)
+// remember our own MMSI from !AIVDO (excluded from avoidance)
 void AP_AIS::note_own(uint32_t mmsi)
 {
     if (!_decoding_own || mmsi == 0 || mmsi == _own_mmsi) {
@@ -1038,96 +1035,6 @@ bool AP_AIS::decode_safety_text(const char *payload, uint8_t type)
         off += n;
     }
     return true;
-}
-
-// worst (nearest) closest point of approach over tracked vessels, from our own
-// position and velocity (flat earth, like interface-ais)
-void AP_AIS::evaluate_cpa(uint32_t now_ms)
-{
-    if (now_ms - _last_cpa_eval_ms < 10000) {
-        return;
-    }
-    _last_cpa_eval_ms = now_ms;
-
-    const AP_AHRS &ahrs = AP::ahrs();
-    Location own;
-    if (!ahrs.get_location(own)) {
-        return;
-    }
-    const Vector2f own_vel = ahrs.groundspeed_vector();  // m/s north, east
-    const uint32_t stale_ms = MAX(uint32_t(_time_out.get()), 1U) * 1000U;
-
-    bool found = false;
-    float worst_cpa_m = 0;
-    float worst_tcpa_s = 0;
-    uint32_t worst_mmsi = 0;
-    for (uint16_t i = 0; i < _list.max_items(); i++) {
-        const ais_vehicle_t &v = _list[i];
-        if (v.last_update_ms == 0 || now_ms - v.last_update_ms > stale_ms) {
-            continue;
-        }
-        if (v.info.MMSI == _own_mmsi || !check_location(v.info.lat, v.info.lon)) {
-            continue;
-        }
-        Location target;
-        target.lat = v.info.lat;
-        target.lng = v.info.lon;
-        const Vector2f rel = own.get_distance_NE(target);  // m
-        Vector2f tgt_vel;
-        if ((v.info.flags & AIS_FLAGS_VALID_VELOCITY) && (v.info.flags & AIS_FLAGS_VALID_COG)) {
-            const float speed = v.info.velocity * 0.01f;
-            const float cog = radians(v.info.COG * 0.01f);
-            tgt_vel = Vector2f(speed * cosf(cog), speed * sinf(cog));
-        }
-        const Vector2f dv = tgt_vel - own_vel;
-        const float dv_sq = dv.length_squared();
-        const float range = rel.length();
-        float cpa = range;
-        float tcpa = 0;
-        if (dv_sq > 1e-6f) {
-            tcpa = -(rel * dv) / dv_sq;
-            if (tcpa >= 0) {
-                cpa = (rel + dv * tcpa).length();
-            }
-        }
-        if (!found || cpa < worst_cpa_m) {
-            found = true;
-            worst_cpa_m = cpa;
-            worst_tcpa_s = tcpa;
-            worst_mmsi = v.info.MMSI;
-        }
-    }
-    if (found) {
-        _cpa.mmsi = worst_mmsi;
-        _cpa.cpa_nm = worst_cpa_m / 1852.0f;
-        _cpa.tcpa_min = worst_tcpa_s / 60.0f;
-        _cpa.computed_ms = now_ms;
-    }
-}
-
-// AIS_CPA_WORST, Sedna dialect (id 12109), sent without generated headers
-void AP_AIS::send_cpa(mavlink_channel_t chan)
-{
-    static constexpr uint32_t ID = 12109;
-    static constexpr uint8_t LEN = 20;
-    static constexpr uint8_t CRC_EXTRA = 91;
-    const uint32_t now_ms = AP_HAL::millis();
-    if (_cpa.computed_ms == 0 || now_ms - _cpa.computed_ms > 30000 || chan >= MAVLINK_COMM_NUM_BUFFERS) {
-        return;
-    }
-    if (now_ms - _last_cpa_send_ms[chan] < 10000 ||
-        comm_get_txspace(chan) < GCS_MAVLINK::packet_overhead_chan(chan) + LEN) {
-        return;
-    }
-    _last_cpa_send_ms[chan] = now_ms;
-    uint64_t utc_usec = 0;
-    const uint64_t time_unix_ms = AP::rtc().get_utc_usec(utc_usec) ? utc_usec / 1000U : 0;
-    uint8_t buf[LEN];
-    memcpy(&buf[0], &time_unix_ms, 8);
-    memcpy(&buf[8], &_cpa.mmsi, 4);
-    memcpy(&buf[12], &_cpa.cpa_nm, 4);
-    memcpy(&buf[16], &_cpa.tcpa_min, 4);
-    _mav_finalize_message_chan_send(chan, ID, (const char *)buf, LEN, LEN, CRC_EXTRA);
 }
 
 void AP_AIS::get_char(const char *payload, char *array, uint16_t low, uint16_t high)

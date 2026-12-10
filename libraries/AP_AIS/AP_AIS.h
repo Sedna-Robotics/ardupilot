@@ -105,24 +105,13 @@ private:
     uint8_t _line_len;
     bool _line_overflow;
 
-    // own vessel, learned from !AIVDO; excluded from avoidance and CPA
+    // own vessel, learned from !AIVDO; excluded from avoidance
     uint32_t _own_mmsi;
     bool _decoding_own;  // the payload being decoded came from !AIVDO
 
-    // worst (nearest) closest point of approach over tracked vessels, every 10 s
-    struct {
-        uint32_t mmsi;
-        float cpa_nm;
-        float tcpa_min;
-        uint32_t computed_ms;
-    } _cpa;
-    uint32_t _last_cpa_eval_ms;
     // last safety text reported (hash and time), so a repeated broadcast is reported once
     uint32_t _last_safety_hash;
     uint32_t _last_safety_ms;
-    uint32_t _last_cpa_send_ms[MAVLINK_COMM_NUM_BUFFERS];
-    void evaluate_cpa(uint32_t now_ms);
-    void send_cpa(mavlink_channel_t chan);
 
     // Send a AIS vessel to the object avoidance data base if its position is valid
     void send_to_object_avoidance_database(const struct ais_vehicle_t &vessel);
