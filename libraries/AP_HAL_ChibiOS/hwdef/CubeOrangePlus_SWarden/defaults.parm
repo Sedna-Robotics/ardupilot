@@ -54,16 +54,14 @@ RELAY6_FUNCTION 1
 RELAY6_PIN 53
 BCNL_ENABLE 1
 
-# --- payload: gripper on SERVO16, button, tether drop ---
+# --- payload: gripper on SERVO16, button (tether drop driver no longer used) ---
 GRIP_ENABLE 1
 GRIP_TYPE 1
 BTN_ENABLE 1
 BTN_PIN1 2
 BTN_FUNC1 34
 BTN_OPTIONS1 4
-TTDR_TYPE 1
-TTDR_MAX_DEPTH 14
-TTDR_OPTIONS 0
+TTDR_TYPE 0
 
 # --- CAN (DroneCAN on both ports, SLCAN on CAN2) ---
 CAN_P1_DRIVER 1
@@ -81,8 +79,12 @@ CAN_SLCAN_CPORT 1
 SERIAL1_PROTOCOL -1
 SERIAL2_PROTOCOL 51
 SERIAL2_BAUD 19
-SERIAL4_PROTOCOL 31
-SERIAL4_BAUD 115
+# GPS2 (SERIAL4): em-trak AIS transceiver, NMEA 0183 port 1 at 38400 (AIS_TYPE 2:
+# heading out, health polling). Boats with the AIS still on the companion
+# computer have nothing here; the autopilot then sends no AIS status.
+SERIAL4_PROTOCOL 40
+SERIAL4_BAUD 38
+AIS_TYPE 2
 SERIAL5_PROTOCOL 1
 MAV1_EXT_STAT 2
 MAV1_EXTRA1 10

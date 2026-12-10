@@ -24,6 +24,7 @@
 #include <AP_Param/AP_Param.h>
 #include <AP_Common/AP_ExpandingArray.h>
 #include <GCS_MAVLink/GCS_MAVLink.h>
+#include "AP_AIS_SRT.h"
 
 #define AIVDM_BUFFER_SIZE 10
 #define AIVDM_PAYLOAD_SIZE 65
@@ -64,6 +65,7 @@ private:
     enum class AISType {
         NONE   = 0,
         NMEA   = 1,
+        SRT    = 2,     // em-trak / SRT transceiver: NMEA plus heading out and health polling
     };
 
     enum options {
@@ -77,6 +79,7 @@ private:
         uint8_t total;
         uint8_t ID;
         char payload[AIVDM_PAYLOAD_SIZE];
+        bool own;       // !AIVDO: our own transceiver's report
     };
     AIVDM _incoming;
     AIVDM _AIVDM_buffer[AIVDM_BUFFER_SIZE];
@@ -93,6 +96,33 @@ private:
     AP_HAL::UARTDriver *_uart;
 
     uint16_t _send_index; // index of the last vessel send over mavlink
+
+    // em-trak / SRT transceiver extras (AIS_TYPE 2)
+    AP_AIS_SRT _srt;
+
+    // lines that are not !AIVDM/!AIVDO ($PSMT, ALR, TXT, version text) for _srt
+    char _line[AP_AIS_SRT_LINE_SIZE];
+    uint8_t _line_len;
+    bool _line_overflow;
+
+    // own vessel, learned from !AIVDO; excluded from avoidance and CPA
+    uint32_t _own_mmsi;
+    bool _decoding_own;  // the payload being decoded came from !AIVDO
+
+    // worst (nearest) closest point of approach over tracked vessels, every 10 s
+    struct {
+        uint32_t mmsi;
+        float cpa_nm;
+        float tcpa_min;
+        uint32_t computed_ms;
+    } _cpa;
+    uint32_t _last_cpa_eval_ms;
+    // last safety text reported (hash and time), so a repeated broadcast is reported once
+    uint32_t _last_safety_hash;
+    uint32_t _last_safety_ms;
+    uint32_t _last_cpa_send_ms[MAVLINK_COMM_NUM_BUFFERS];
+    void evaluate_cpa(uint32_t now_ms);
+    void send_cpa(mavlink_channel_t chan);
 
     // Send a AIS vessel to the object avoidance data base if its position is valid
     void send_to_object_avoidance_database(const struct ais_vehicle_t &vessel);
@@ -117,6 +147,10 @@ private:
     bool decode_position_report(const char *payload, uint8_t type) WARN_IF_UNUSED;
     bool decode_base_station_report(const char *payload) WARN_IF_UNUSED;
     bool decode_static_and_voyage_data(const char *payload) WARN_IF_UNUSED;
+    bool decode_class_b_position(const char *payload, uint8_t type) WARN_IF_UNUSED;
+    bool decode_class_b_static(const char *payload) WARN_IF_UNUSED;
+    bool decode_safety_text(const char *payload, uint8_t type) WARN_IF_UNUSED;
+    void note_own(uint32_t mmsi);
 
     // read the specified bits from the char array each char giving 6 bits
     void get_char(const char *payload, char *array, uint16_t low, uint16_t high);

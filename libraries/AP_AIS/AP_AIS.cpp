@@ -34,13 +34,16 @@
 #include <AP_AHRS/AP_AHRS.h>
 #include <AP_Common/ExpandingString.h>
 #include <AC_Avoidance/AP_OADatabase.h>
+#include <AP_RTC/AP_RTC.h>
+
+extern const AP_HAL::HAL& hal;
 
 const AP_Param::GroupInfo AP_AIS::var_info[] = {
 
     // @Param: TYPE
     // @DisplayName: AIS receiver type
     // @Description: AIS receiver type
-    // @Values: 0:None,1:NMEA AIVDM message
+    // @Values: 0:None,1:NMEA AIVDM message,2:em-trak (SRT) transceiver: NMEA plus heading out and health polling
     // @User: Standard
     // @RebootRequired: True
     AP_GROUPINFO_FLAGS("TYPE", 1, AP_AIS, _type, 0, AP_PARAM_FLAG_ENABLE),
@@ -99,7 +102,12 @@ void AP_AIS::init()
         return;
     }
 
-    _uart->begin(AP::serialmanager().find_baudrate(AP_SerialManager::SerialProtocol_AIS, 0));
+    // AIS bursts at 38400 between 5 Hz updates; keep a larger receive buffer
+    _uart->begin(AP::serialmanager().find_baudrate(AP_SerialManager::SerialProtocol_AIS, 0), 1024, 256);
+
+    if (AISType(_type.get()) == AISType::SRT) {
+        _srt.init(_uart);
+    }
 }
 
 // update AIS, expected to be called at 20hz
@@ -117,6 +125,23 @@ void AP_AIS::update()
             break;
         }
         const char c = byte;
+
+        // whole lines that are not AIS sentences go to the em-trak handler
+        if (AISType(_type.get()) == AISType::SRT) {
+            if (c == '\r' || c == '\n') {
+                if (_line_len > 0 && !_line_overflow && _line[0] != '!') {
+                    _line[_line_len] = 0;
+                    _srt.handle_line(_line, AP_HAL::millis());
+                }
+                _line_len = 0;
+                _line_overflow = false;
+            } else if (_line_len < sizeof(_line) - 1) {
+                _line[_line_len++] = c;
+            } else {
+                _line_overflow = true;
+            }
+        }
+
         if (decode(c)) {
             const bool log_all = (_log_options & AIS_OPTIONS_LOG_ALL_RAW) != 0;
             const bool log_unsupported = ((_log_options & AIS_OPTIONS_LOG_UNSUPPORTED_RAW) != 0) && !log_all; // only log unsupported if not logging all
@@ -136,6 +161,7 @@ void AP_AIS::update()
             }
 #endif
 
+            _decoding_own = _incoming.own;
             if (_incoming.num == 1 && _incoming.total == 1) {
                 // single part message
                 if (!payload_decode(_incoming.payload) && log_unsupported) {
@@ -232,8 +258,13 @@ void AP_AIS::update()
         }
     }
 
-    // remove expired items from the list
     const uint32_t now =  AP_HAL::millis();
+    if (AISType(_type.get()) == AISType::SRT) {
+        _srt.update(now);
+    }
+    evaluate_cpa(now);
+
+    // remove expired items from the list
     const uint32_t timeout = _time_out * 1000;
     if (now < timeout) {
         return;
@@ -252,6 +283,11 @@ void AP_AIS::send(mavlink_channel_t chan)
     if (!enabled()) {
         return;
     }
+
+    if (AISType(_type.get()) == AISType::SRT) {
+        _srt.send(chan);
+    }
+    send_cpa(chan);
 
     const uint16_t list_size = _list.max_items();
     const uint32_t now =  AP_HAL::millis();
@@ -277,6 +313,11 @@ void AP_AIS::send(mavlink_channel_t chan)
 // Send a AIS vessel to the object avoidance database if its position is valid
 void AP_AIS::send_to_object_avoidance_database(const struct ais_vehicle_t &vessel)
 {
+    // our own transceiver's report is not an obstacle
+    if (_own_mmsi != 0 && vessel.info.MMSI == _own_mmsi) {
+        return;
+    }
+
     // No point if database is not enabled
     AP_OADatabase *oaDb = AP::oadatabase();
     if (oaDb == nullptr || !oaDb->healthy()) {
@@ -481,6 +522,14 @@ bool AP_AIS::payload_decode(const char *payload)
             return decode_base_station_report(payload);
         case 5: // Static and Voyage Related Data
             return decode_static_and_voyage_data(payload);
+        case 12: // Addressed Safety-Related Message
+        case 14: // Safety-Related Broadcast Message
+            return decode_safety_text(payload, type);
+        case 18: // Standard Class B CS Position Report
+        case 19: // Extended Class B Equipment Position Report
+            return decode_class_b_position(payload, type);
+        case 24: // Static Data Report (Class B)
+            return decode_class_b_static(payload);
 
         default:
             return false;
@@ -559,6 +608,8 @@ bool AP_AIS::decode_position_report(const char *payload, uint8_t type)
     (void)raim;
     (void)radio;
 #endif
+
+    note_own(mmsi);
 
     uint16_t index;
     if (!get_vessel_index(mmsi, index, lat, lon)) {
@@ -824,6 +875,261 @@ bool AP_AIS::decode_static_and_voyage_data(const char *payload)
 // Functions for decoding AIVDM payload bits
 
 // decode bits to a char array
+// remember our own MMSI from !AIVDO (excluded from avoidance and CPA)
+void AP_AIS::note_own(uint32_t mmsi)
+{
+    if (!_decoding_own || mmsi == 0 || mmsi == _own_mmsi) {
+        return;
+    }
+    _own_mmsi = mmsi;
+    _srt.set_own_mmsi(mmsi);
+    GCS_SEND_TEXT(MAV_SEVERITY_INFO, "AIS own MMSI %u", unsigned(mmsi));
+}
+
+// types 18 and 19: Class B position (19 adds name and ship type)
+bool AP_AIS::decode_class_b_position(const char *payload, uint8_t type)
+{
+    const size_t len = strlen(payload);
+    if ((type == 18 && len != 28) || (type == 19 && len != 52)) {
+        return false;
+    }
+
+    const uint32_t mmsi  = get_bits(payload, 8, 37);
+    const uint16_t sog   = get_bits(payload, 46, 55);
+    const bool pos_acc   = get_bits(payload, 56, 56);
+    const int32_t lon    = scale_lat_lon(get_bits_signed(payload, 57, 84));
+    const int32_t lat    = scale_lat_lon(get_bits_signed(payload, 85, 111));
+    uint16_t cog         = get_bits(payload, 112, 123) * 10;  // 0.1 deg to centi-deg
+    const uint16_t head  = get_bits(payload, 124, 132) * 100; // deg to centi-deg (51100 = unknown)
+
+    note_own(mmsi);
+
+    uint16_t index;
+    if (!get_vessel_index(mmsi, index, lat, lon)) {
+        return true;
+    }
+
+    const uint16_t mask = ~(AIS_FLAGS_POSITION_ACCURACY | AIS_FLAGS_VALID_COG | AIS_FLAGS_VALID_VELOCITY | AIS_FLAGS_HIGH_VELOCITY);
+    uint16_t flags = _list[index].info.flags & mask;
+    if (pos_acc) {
+        flags |= AIS_FLAGS_POSITION_ACCURACY;
+    }
+    if (cog < 36000) {
+        flags |= AIS_FLAGS_VALID_COG;
+    } else {
+        cog = 0;
+    }
+    uint16_t sog_cms = 0;
+    if (sog < 1023) {
+        flags |= AIS_FLAGS_VALID_VELOCITY;
+        sog_cms = sog * 0.1 * KNOTS_TO_M_PER_SEC * 100.0;
+        if (sog == 1022) {
+            flags |= AIS_FLAGS_HIGH_VELOCITY;
+        }
+    }
+
+    if (type == 19) {
+        char name[21];
+        get_char(payload, name, 143, 262);
+        if (strlen(name) != 0) {
+            flags |= AIS_FLAGS_VALID_NAME;
+            memcpy(_list[index].info.name, name, sizeof(_list[index].info.name));
+        }
+        _list[index].info.type = get_bits(payload, 263, 270);
+    }
+
+    _list[index].info.lat = lat;
+    _list[index].info.lon = lon;
+    _list[index].info.COG = cog;
+    _list[index].info.heading = head;
+    _list[index].info.velocity = sog_cms;
+    _list[index].info.flags = flags;
+    _list[index].info.turn_rate = 0;
+    _list[index].info.navigational_status = 15;  // not defined for Class B
+    _list[index].last_update_ms = AP_HAL::millis();
+
+#if AP_OADATABASE_ENABLED
+    send_to_object_avoidance_database(_list[index]);
+#endif
+    return true;
+}
+
+// type 24: Class B static data, part A (name) or part B (ship type, callsign)
+bool AP_AIS::decode_class_b_static(const char *payload)
+{
+    const size_t len = strlen(payload);
+    if (len != 27 && len != 28) {
+        return false;
+    }
+    const uint32_t mmsi = get_bits(payload, 8, 37);
+    const uint8_t part  = get_bits(payload, 38, 39);
+
+    uint16_t index;
+    if (!get_vessel_index(mmsi, index)) {
+        return true;
+    }
+    if (part == 0) {
+        char name[21];
+        get_char(payload, name, 40, 159);
+        if (strlen(name) != 0) {
+            _list[index].info.flags |= AIS_FLAGS_VALID_NAME;
+            memcpy(_list[index].info.name, name, sizeof(_list[index].info.name));
+        }
+    } else if (part == 1 && len == 28) {
+        char call_sign[8];
+        _list[index].info.type = get_bits(payload, 40, 47);
+        get_char(payload, call_sign, 90, 131);
+        if (strlen(call_sign) != 0) {
+            _list[index].info.flags |= AIS_FLAGS_VALID_CALLSIGN;
+            memcpy(_list[index].info.callsign, call_sign, sizeof(_list[index].info.callsign));
+        }
+    } else {
+        return false;
+    }
+    return true;
+}
+
+// types 12 and 14: safety-related text, reported as STATUSTEXT (50 characters each)
+bool AP_AIS::decode_safety_text(const char *payload, uint8_t type)
+{
+    const uint16_t bits = strlen(payload) * 6;
+    const uint16_t text_start = (type == 12) ? 72 : 40;
+    if (bits < text_start + 6) {
+        return false;
+    }
+    const uint32_t mmsi = get_bits(payload, 8, 37);
+    const uint32_t dest = (type == 12) ? get_bits(payload, 40, 69) : 0;
+    uint16_t chars = (bits - text_start) / 6;
+    chars = MIN(chars, 156U);
+    char text[157];
+    get_char(payload, text, text_start, text_start + chars * 6 - 1);
+    if (strlen(text) == 0) {
+        return true;
+    }
+    // the same message repeated (re-broadcast, or heard again) is reported once per 5 minutes
+    uint32_t hash = 2166136261U ^ mmsi;
+    for (const char *c = text; *c; c++) {
+        hash = (hash ^ uint8_t(*c)) * 16777619U;
+    }
+    const uint32_t now_ms = AP_HAL::millis();
+    if (hash == _last_safety_hash && now_ms - _last_safety_ms < 300000) {
+        return true;
+    }
+    _last_safety_hash = hash;
+    _last_safety_ms = now_ms;
+    char prefix[32];
+    if (type == 12) {
+        hal.util->snprintf(prefix, sizeof(prefix), "AIS msg %u>%u: ", unsigned(mmsi), unsigned(dest));
+    } else {
+        hal.util->snprintf(prefix, sizeof(prefix), "AIS msg %u: ", unsigned(mmsi));
+    }
+    // the prefix, then the text in pieces that fit a STATUSTEXT (50 characters)
+    const size_t total = strlen(text);
+    size_t off = MIN(size_t(50) - strlen(prefix), total);
+    char piece[51];
+    memcpy(piece, text, off);
+    piece[off] = 0;
+    GCS_SEND_TEXT(MAV_SEVERITY_NOTICE, "%s%s", prefix, piece);
+    while (off < total) {
+        const size_t n = MIN(size_t(50), total - off);
+        memcpy(piece, text + off, n);
+        piece[n] = 0;
+        GCS_SEND_TEXT(MAV_SEVERITY_NOTICE, "%s", piece);
+        off += n;
+    }
+    return true;
+}
+
+// worst (nearest) closest point of approach over tracked vessels, from our own
+// position and velocity (flat earth, like interface-ais)
+void AP_AIS::evaluate_cpa(uint32_t now_ms)
+{
+    if (now_ms - _last_cpa_eval_ms < 10000) {
+        return;
+    }
+    _last_cpa_eval_ms = now_ms;
+
+    const AP_AHRS &ahrs = AP::ahrs();
+    Location own;
+    if (!ahrs.get_location(own)) {
+        return;
+    }
+    const Vector2f own_vel = ahrs.groundspeed_vector();  // m/s north, east
+    const uint32_t stale_ms = MAX(uint32_t(_time_out.get()), 1U) * 1000U;
+
+    bool found = false;
+    float worst_cpa_m = 0;
+    float worst_tcpa_s = 0;
+    uint32_t worst_mmsi = 0;
+    for (uint16_t i = 0; i < _list.max_items(); i++) {
+        const ais_vehicle_t &v = _list[i];
+        if (v.last_update_ms == 0 || now_ms - v.last_update_ms > stale_ms) {
+            continue;
+        }
+        if (v.info.MMSI == _own_mmsi || !check_location(v.info.lat, v.info.lon)) {
+            continue;
+        }
+        Location target;
+        target.lat = v.info.lat;
+        target.lng = v.info.lon;
+        const Vector2f rel = own.get_distance_NE(target);  // m
+        Vector2f tgt_vel;
+        if ((v.info.flags & AIS_FLAGS_VALID_VELOCITY) && (v.info.flags & AIS_FLAGS_VALID_COG)) {
+            const float speed = v.info.velocity * 0.01f;
+            const float cog = radians(v.info.COG * 0.01f);
+            tgt_vel = Vector2f(speed * cosf(cog), speed * sinf(cog));
+        }
+        const Vector2f dv = tgt_vel - own_vel;
+        const float dv_sq = dv.length_squared();
+        const float range = rel.length();
+        float cpa = range;
+        float tcpa = 0;
+        if (dv_sq > 1e-6f) {
+            tcpa = -(rel * dv) / dv_sq;
+            if (tcpa >= 0) {
+                cpa = (rel + dv * tcpa).length();
+            }
+        }
+        if (!found || cpa < worst_cpa_m) {
+            found = true;
+            worst_cpa_m = cpa;
+            worst_tcpa_s = tcpa;
+            worst_mmsi = v.info.MMSI;
+        }
+    }
+    if (found) {
+        _cpa.mmsi = worst_mmsi;
+        _cpa.cpa_nm = worst_cpa_m / 1852.0f;
+        _cpa.tcpa_min = worst_tcpa_s / 60.0f;
+        _cpa.computed_ms = now_ms;
+    }
+}
+
+// AIS_CPA_WORST, Sedna dialect (id 12109), sent without generated headers
+void AP_AIS::send_cpa(mavlink_channel_t chan)
+{
+    static constexpr uint32_t ID = 12109;
+    static constexpr uint8_t LEN = 20;
+    static constexpr uint8_t CRC_EXTRA = 91;
+    const uint32_t now_ms = AP_HAL::millis();
+    if (_cpa.computed_ms == 0 || now_ms - _cpa.computed_ms > 30000 || chan >= MAVLINK_COMM_NUM_BUFFERS) {
+        return;
+    }
+    if (now_ms - _last_cpa_send_ms[chan] < 10000 ||
+        comm_get_txspace(chan) < GCS_MAVLINK::packet_overhead_chan(chan) + LEN) {
+        return;
+    }
+    _last_cpa_send_ms[chan] = now_ms;
+    uint64_t utc_usec = 0;
+    const uint64_t time_unix_ms = AP::rtc().get_utc_usec(utc_usec) ? utc_usec / 1000U : 0;
+    uint8_t buf[LEN];
+    memcpy(&buf[0], &time_unix_ms, 8);
+    memcpy(&buf[8], &_cpa.mmsi, 4);
+    memcpy(&buf[12], &_cpa.cpa_nm, 4);
+    memcpy(&buf[16], &_cpa.tcpa_min, 4);
+    _mav_finalize_message_chan_send(chan, ID, (const char *)buf, LEN, LEN, CRC_EXTRA);
+}
+
 void AP_AIS::get_char(const char *payload, char *array, uint16_t low, uint16_t high)
 {
     bool found_char = false;
@@ -981,6 +1287,11 @@ bool AP_AIS::decode_latest_term()
         if (strcmp(_term, "AIVDM") == 0) {
             // we found the sentence type for AIS
             _sentence_valid = true;
+            _incoming.own = false;
+        } else if (strcmp(_term, "AIVDO") == 0) {
+            // our own transceiver's report
+            _sentence_valid = true;
+            _incoming.own = true;
         }
         return false;
     }
