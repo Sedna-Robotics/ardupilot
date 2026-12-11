@@ -108,14 +108,29 @@ The driver uses one MAVLink channel (8 on this board).
 
 ## Monitoring
 
-- `ISBD_LINK_STATUS` (every 5 s on the normal links) gives signal 0–5,
-  successful and failed sessions, the time of the last good session, and
-  whether satellite mode is on or messages are queued.
-- STATUSTEXT reports satellite on/off, failed sessions, discarded stale
-  uplinks and modem faults. A health line every 5 minutes:
-  `RockBlock: <IMEI> sig <0-5|-1> sat <on|off> <ok>/<failed>`.
-- Dataflash `RCK`: one record per session (MO/MT status, MOMSN/MTMSN, queue,
-  bytes, signal, duration, failure reason).
+**ISBD_LINK_STATUS** (standard MAVLink) is sent every 5 s on the normal links.
+Vigil shows it on the boat's diagnostics page.
+
+| Field | Meaning |
+|---|---|
+| `signal_quality` | bars 0-5; 255 = modem not answering |
+| `tx_session_pending` | 1 = satellite (high latency) mode on |
+| `rx_session_pending` | 1 = commands waiting at the gateway |
+| `ring_pending` | 1 = ring alert not yet answered |
+| `successful_sessions`, `failed_sessions` | since boot |
+| `last_heartbeat` | boot time (us) of the last session that got through |
+
+STATUSTEXT is used only for events:
+
+- satellite on (warning) and off;
+- failed sessions;
+- lost or overflowing uplinks;
+- modem or configuration faults (repeated every 5 min while they last).
+
+`RCK_OPTIONS` bit 2 (Debug) adds per-session, IMEI and discard texts.
+
+Dataflash `RCK` logs one record per session: MO/MT status, MOMSN/MTMSN,
+queue, bytes, signal, duration and failure reason.
 
 ## Credits
 

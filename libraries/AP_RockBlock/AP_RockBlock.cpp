@@ -538,7 +538,9 @@ void AP_RockBlock::handle_result(const AP_RockBlock_SBD::Result &r, uint32_t now
     if (r.mt_len > 0) {
         if (_discard_stale && !option_set(Option::ACCEPT_FIRST_MT)) {
             // queued at the gateway before this satellite period started
-            GCS_SEND_TEXT(MAV_SEVERITY_INFO, "RockBlock: discarded %u stale uplink bytes", unsigned(r.mt_len));
+            if (option_set(Option::DEBUG)) {
+                GCS_SEND_TEXT(MAV_SEVERITY_DEBUG, "RockBlock: discarded %u stale uplink bytes", unsigned(r.mt_len));
+            }
         } else {
             const size_t n = _port.inject(r.mt, r.mt_len);
             injected = n > 0;
@@ -638,15 +640,22 @@ void AP_RockBlock::send_link_status(uint32_t now_ms)
         return;
     }
     _last_status_ms = now_ms;
-    const int8_t signal = _sbd.signal_quality(now_ms);
+    // The RockBLOCK's status for the GCS (and Vigil's diagnostics), in the
+    // standard Iridium message. Field use:
+    //   signal_quality      0-5 bars; 255 = unknown (modem not answering)
+    //   last_heartbeat      boot time (us) of the last session that got through, 0 = none
+    //   tx_session_pending  1 = satellite (high latency) mode is on
+    //   rx_session_pending  1 = commands are waiting at the gateway
+    //   ring_pending        1 = a ring alert is waiting to be answered
+    const int8_t signal = _sbd.ready() || _sbd.busy() ? _sbd.signal_quality(now_ms) : -1;
     mavlink_isbd_link_status_t pkt {};
     pkt.timestamp = AP_HAL::micros64();
     pkt.last_heartbeat = uint64_t(_last_session_ok_ms) * 1000U;
     pkt.failed_sessions = _sessions_failed;
     pkt.successful_sessions = _sessions_ok;
-    pkt.signal_quality = uint8_t(signal < 0 ? 0 : signal);
+    pkt.signal_quality = uint8_t(signal < 0 ? 255 : signal);
     pkt.ring_pending = uint8_t(_sbd.ring_pending() ? 1 : 0);
-    pkt.tx_session_pending = uint8_t((_hl_active || _sbd.busy()) ? 1 : 0);
+    pkt.tx_session_pending = uint8_t(_hl_active ? 1 : 0);
     pkt.rx_session_pending = uint8_t(_last_mt_queued > 0 ? 1 : 0);
     gcs().send_to_active_channels(MAVLINK_MSG_ID_ISBD_LINK_STATUS, (const char *)&pkt);
 }
@@ -708,13 +717,6 @@ void AP_RockBlock::update()
             GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "RockBlock: no modem port (protocol 52)");
         } else if (!_sbd.ready() && !_sbd.busy()) {
             GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "RockBlock: modem not responding");
-        } else if (_checked_attach && now_ms > 60000) {
-            // periodic health line (IMEI, signal 0-5, satellite mode, sessions
-            // ok/failed), fits one STATUSTEXT: the boot-time IMEI text is easily missed
-            const int8_t signal = _sbd.signal_quality(now_ms);
-            GCS_SEND_TEXT(MAV_SEVERITY_INFO, "RockBlock: %s sig %d sat %s %u/%u",
-                          _sbd.imei()[0] != 0 ? _sbd.imei() : "?", int(signal), _hl_active ? "on" : "off",
-                          unsigned(_sessions_ok), unsigned(_sessions_failed));
         }
     }
 
@@ -728,7 +730,9 @@ void AP_RockBlock::update()
         if (_sbd.imei()[0] != 0 && strncmp(_reported_imei, _sbd.imei(), sizeof(_reported_imei)) != 0) {
             strncpy(_reported_imei, _sbd.imei(), sizeof(_reported_imei) - 1);
             _reported_imei[sizeof(_reported_imei) - 1] = 0;
-            GCS_SEND_TEXT(MAV_SEVERITY_INFO, "RockBlock: modem IMEI %s", _reported_imei);
+            if (option_set(Option::DEBUG)) {
+                GCS_SEND_TEXT(MAV_SEVERITY_DEBUG, "RockBlock: modem IMEI %s", _reported_imei);
+            }
         }
     }
 

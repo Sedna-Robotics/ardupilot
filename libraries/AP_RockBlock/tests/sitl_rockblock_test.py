@@ -101,7 +101,7 @@ class Gcs:
                 if t == "STATUSTEXT":
                     self.texts.append(msg.text)
                     print("   [text] " + msg.text, flush=True)
-                elif t == "ISBD_LINK_STATUS":
+                elif t == "ISBD_LINK_STATUS" and msg.get_srcSystem() == SYSID:
                     self.isbd.append(msg)
                 elif t == "HEARTBEAT" and msg.get_srcSystem() == SYSID and msg.get_srcComponent() == 1:
                     self.heartbeats.append(msg)
@@ -174,11 +174,13 @@ def main():
         gcs.link_hb = True
 
         # ---- bring-up ----
-        check(gcs.wait_text("RockBlock: modem IMEI 300434063000001", 30), "modem configured and IMEI reported")
+        check(bool(wait_for(lambda: "AT+CGSN" in modem.commands, 30)), "modem configured (IMEI read)")
+        check(not gcs.text_seen("RockBlock: modem IMEI"), "no IMEI info text (status is in ISBD_LINK_STATUS)")
         check(all(c in modem.commands for c in ["AT", "ATE0", "AT&K0", "AT+SBDMTA=1", "AT+SBDAREG=0", "AT+SBDD2", "AT+CGSN"]),
               "configuration command sequence sent")
         st = wait_for(lambda: [m for m in gcs.isbd if m.signal_quality == 4], 20)
         check(bool(st), "ISBD_LINK_STATUS on normal link reports signal 4")
+        check(bool(st) and st[-1].tx_session_pending == 0, "ISBD_LINK_STATUS: satellite mode off while the link is up")
 
         # ---- link up: no satellite traffic ----
         time.sleep(15)
@@ -204,8 +206,10 @@ def main():
             hl2 = msgs[0]
             check(abs(hl2.latitude * 1e-7 - (-35.363)) < 0.01, "HL2 latitude is the SITL home")
             check(hl2.heading <= 179, "HL2 heading in deg/2 range")
-        check(bool(wait_for(lambda: len([t for t in gcs.texts if "discarded" in t]) >= 3, 40)),
-              "all three stale uplinks discarded while draining the gateway queue")
+        check(bool(wait_for(lambda: [m for m in gcs.isbd[-2:] if m.tx_session_pending == 1], 10)),
+              "ISBD_LINK_STATUS: satellite mode on")
+        check(bool(wait_for(lambda: not modem.gateway_mt, 40)), "all three stale uplinks collected while draining")
+        time.sleep(2)
         check(bool(wait_for(lambda: [h for h in gcs.heartbeats[-3:] if h.custom_mode == 0], 5)),
               "vehicle still in MANUAL: no stale mode change executed")
 
@@ -247,6 +251,8 @@ def main():
         for _ in range(3):
             modem.queue_mt(mt_frames(mav2.MAVLink_command_long_message(
                 SYSID, 1, mavutil.mavlink.MAV_CMD_DO_SET_RELAY, 0, 0, 0, 0, 0, 0, 0, 0)))
+        check(bool(wait_for(lambda: [m for m in gcs.isbd[-3:] if m.rx_session_pending == 1], 30)),
+              "ISBD_LINK_STATUS: commands waiting at the gateway")
         check(bool(wait_for(lambda: not modem.gateway_mt, 60)), "queued commands drained")
         check(bool(wait_for(lambda: len(modem.sent_mo) > n_mo, 40)), "one report after the drain")
         time.sleep(5)
@@ -304,6 +310,16 @@ def main():
         n_mo = len(modem.sent_mo)
         check(bool(wait_for(lambda: len(modem.sent_mo) > n_mo, 100)), "recovered after failed sessions")
 
+        # ---- modem stops answering: signal reported as unknown (255) ----
+        modem.silent = True
+        check(bool(wait_for(lambda: [m for m in gcs.isbd[-2:] if m.signal_quality == 255], 40)),
+              "ISBD_LINK_STATUS: signal 255 while the modem does not answer")
+        modem.silent = False
+        check(bool(wait_for(lambda: [m for m in gcs.isbd[-2:] if m.signal_quality != 255], 60)),
+              "modem back: signal reported again")
+        last = gcs.isbd[-1]
+        check(last.successful_sessions > 5 and last.last_heartbeat > 0, "ISBD_LINK_STATUS: session counts and last good session")
+
         # ---- disarmed again: reports stop ----
         check(gcs.arm(False), "disarmed")
         time.sleep(5)
@@ -337,6 +353,8 @@ def main():
         t0 = time.time()
         gcs.link_hb = True
         check(gcs.wait_text("satellite off", 25, idx), "steady link turns satellite off")
+        check(bool(wait_for(lambda: [m for m in gcs.isbd[-2:] if m.tx_session_pending == 0], 10)),
+              "ISBD_LINK_STATUS: satellite mode off again")
         check(time.time() - t0 >= 7, "only after RCK_HOLD of steady link")
 
         print("\n%d failure(s)" % len(failures))
