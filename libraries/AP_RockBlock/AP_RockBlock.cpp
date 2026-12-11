@@ -619,6 +619,13 @@ void AP_RockBlock::update()
             GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "RockBlock: no modem port (protocol 52)");
         } else if (!_sbd.ready() && !_sbd.busy()) {
             GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "RockBlock: modem not responding");
+        } else if (_checked_attach && now_ms > 60000) {
+            // periodic health line (IMEI, signal 0-5, satellite mode, sessions
+            // ok/failed), fits one STATUSTEXT: the boot-time IMEI text is easily missed
+            const int8_t signal = _sbd.signal_quality(now_ms);
+            GCS_SEND_TEXT(MAV_SEVERITY_INFO, "RockBlock: %s sig %d sat %s %u/%u",
+                          _sbd.imei()[0] != 0 ? _sbd.imei() : "?", int(signal), _hl_active ? "on" : "off",
+                          unsigned(_sessions_ok), unsigned(_sessions_failed));
         }
     }
 
