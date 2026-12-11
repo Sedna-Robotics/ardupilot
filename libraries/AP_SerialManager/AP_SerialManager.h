@@ -88,6 +88,7 @@ public:
         SerialProtocol_IBUS_Telem = 49,                // i-BUS telemetry data, ie via sensor port of FS-iA6B
         SerialProtocol_IOMCU = 50,                     // IOMCU 
         SerialProtocol_VEDirect = 51,                  // Victron Energy VE.Direct protocol
+        SerialProtocol_RockBlock = 52,                 // RockBLOCK 9603 Iridium SBD modem (Sedna fork)
         SerialProtocol_NumProtocols                    // must be the last value
     };
 

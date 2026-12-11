@@ -115,6 +115,7 @@ extern AP_IOMCU iomcu;
 #endif
 
 #include "GCS_FTP.h"
+#include <AP_RockBlock/AP_RockBlock.h>
 
 #include <ctype.h>
 
@@ -4417,6 +4418,12 @@ void GCS_MAVLINK::handle_heartbeat(const mavlink_message_t &msg)
     if (gcs().sysid_is_gcs(msg.sysid)) {
         sysid_mygcs_seen(AP_HAL::millis());
     }
+#if AP_ROCKBLOCK_ENABLED
+    AP_RockBlock *rockblock = AP::rockblock();
+    if (rockblock != nullptr) {
+        rockblock->handle_heartbeat(chan, msg);
+    }
+#endif
 }
 
 /*
@@ -7602,15 +7609,15 @@ void GCS_MAVLINK::send_high_latency2() const
         gcs().custom_mode(), // A bitfield for use for autopilot-specific flags (2 byte version).
         global_position_current.lat, // [degE7] Latitude
         global_position_current.lng, // [degE7] Longitude
-        global_position_current.alt * 0.01f, // [m] Altitude above mean sea level
+        int16_t(constrain_float(global_position_current.alt * 0.01f, INT16_MIN, INT16_MAX)), // [m] Altitude above mean sea level
         high_latency_target_altitude(), // [m] Altitude setpoint
-        uint16_t(ahrs.get_yaw_deg()) / 2, // [deg/2] Heading
+        uint8_t(constrain_float(wrap_360(ahrs.get_yaw_deg()) * 0.5f, 0, 179)), // [deg/2] Heading (yaw is -180..180; never cast a negative float to unsigned)
         high_latency_tgt_heading(), // [deg/2] Heading setpoint
         high_latency_tgt_dist(), // [dam] Distance to target waypoint or position
-        abs(vfr_hud_throttle()), // [%] Throttle
-        MIN(vfr_hud_airspeed() * 5, UINT8_MAX), // [m/s*5] Airspeed
+        uint8_t(constrain_int16(abs(vfr_hud_throttle()), 0, 100)), // [%] Throttle
+        high_latency_scaled_speed(vfr_hud_airspeed()), // [m/s*5] Airspeed
         high_latency_tgt_airspeed(), // [m/s*5] Airspeed setpoint
-        MIN(ahrs.groundspeed() * 5, UINT8_MAX), // [m/s*5] Groundspeed
+        high_latency_scaled_speed(ahrs.groundspeed()), // [m/s*5] Groundspeed
         high_latency_wind_speed(), // [m/s*5] Windspeed
         high_latency_wind_direction(), // [deg/2] Wind heading
         0, // [dm] Maximum error horizontal position since last message
@@ -7628,6 +7635,19 @@ void GCS_MAVLINK::send_high_latency2() const
         0, // Field for custom payload.
         0); // Field for custom payload.
 #endif
+}
+
+/*
+  scale a speed to HIGH_LATENCY2's m/s*5 uint8 fields. Negative, NaN and
+  overlarge values are clamped: converting an out-of-range float to an
+  unsigned integer is undefined behaviour.
+ */
+uint8_t GCS_MAVLINK::high_latency_scaled_speed(float speed_ms)
+{
+    if (isnan(speed_ms) || speed_ms <= 0) {
+        return 0;
+    }
+    return uint8_t(MIN(speed_ms * 5.0f, float(UINT8_MAX)));
 }
 
 int8_t GCS_MAVLINK::high_latency_air_temperature() const

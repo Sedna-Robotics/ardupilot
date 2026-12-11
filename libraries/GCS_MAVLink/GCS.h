@@ -773,6 +773,7 @@ protected:
     virtual uint8_t high_latency_wind_speed() const { return 0; }
     virtual uint8_t high_latency_wind_direction() const { return 0; }
     int8_t high_latency_air_temperature() const;
+    static uint8_t high_latency_scaled_speed(float speed_ms);
 
     MAV_RESULT handle_control_high_latency(const mavlink_command_int_t &packet);
 
