@@ -36,7 +36,9 @@ LINK_COMP = 188
 PARAMS = {
     "RCK_ENABLE": 1,
     "RCK_FORCEHL": 2,
-    "RCK_PERIOD": 30,
+    "RCK_PERIOD": 30,      # armed report period
+    "RCK_PER_DIS": 0,      # disarmed: no periodic reports
+    "RCK_RING": 1,
     "RCK_TIMEOUT": 10,
     "RCK_HOLD": 8,
     "RCK_LNK_COMP": LINK_COMP,
@@ -129,6 +131,12 @@ class Gcs:
             time.sleep(0.2)
         return False
 
+    def arm(self, armed):
+        # force (21196): SITL pre-arm checks are not what this test is about
+        self.m.mav.command_long_send(SYSID, 1, mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, 0,
+                                     1 if armed else 0, 21196, 0, 0, 0, 0, 0)
+        return bool(wait_for(lambda: self.heartbeats and bool(self.heartbeats[-1].base_mode & 128) == armed, 10))
+
     def set_param(self, name, value):
         self.m.mav.param_set_send(SYSID, 1, name.encode(), float(value), mavutil.mavlink.MAV_PARAM_TYPE_REAL32)
         time.sleep(0.3)
@@ -167,7 +175,7 @@ def main():
 
         # ---- bring-up ----
         check(gcs.wait_text("RockBlock: modem IMEI 300434063000001", 30), "modem configured and IMEI reported")
-        check(all(c in modem.commands for c in ["AT", "ATE0", "AT&K0", "AT+SBDMTA=0", "AT+SBDD2", "AT+CGSN"]),
+        check(all(c in modem.commands for c in ["AT", "ATE0", "AT&K0", "AT+SBDMTA=1", "AT+SBDAREG=0", "AT+SBDD2", "AT+CGSN"]),
               "configuration command sequence sent")
         st = wait_for(lambda: [m for m in gcs.isbd if m.signal_quality == 4], 20)
         check(bool(st), "ISBD_LINK_STATUS on normal link reports signal 4")
@@ -179,7 +187,7 @@ def main():
         # commands queued long ago must not be executed when satellite mode starts
         for mode in (10, 11, 3):
             modem.queue_mt(mt_frames(mav2.MAVLink_set_mode_message(
-                SYSID, mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED, mode)))
+                SYSID, mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED, mode)), ring=False)
 
         # ---- link lost ----
         t0 = time.time()
@@ -201,15 +209,25 @@ def main():
         check(bool(wait_for(lambda: [h for h in gcs.heartbeats[-3:] if h.custom_mode == 0], 5)),
               "vehicle still in MANUAL: no stale mode change executed")
 
-        # ---- uplinked commands are executed and acknowledged ----
-        n_mo = len(modem.sent_mo)
+        # ---- disarmed: no periodic reports ----
+        time.sleep(8)  # let the drain finish
+        s0, c0 = modem.sessions, modem.credits
+        time.sleep(70)  # more than twice the armed period
+        check(modem.sessions == s0, "disarmed: no sessions without commands (RCK_PER_DIS=0)")
+        check(modem.credits == c0, "disarmed: no credits used while idle")
+
+        # ---- ring alert: a command is collected at once and answered with a report ----
+        n_mo, ixa0, c0 = len(modem.sent_mo), modem.sbdixa_count, modem.credits
+        t0 = time.time()
         modem.queue_mt(mt_frames(
             mav2.MAVLink_command_long_message(SYSID, 1, mavutil.mavlink.MAV_CMD_DO_SET_RELAY, 0, 0, 1, 0, 0, 0, 0, 0),
             mav2.MAVLink_set_mode_message(SYSID, mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED, 4)))
-        # next periodic session picks it up (<= 30s), then a report ~15s later
+        check(bool(wait_for(lambda: modem.sbdixa_count > ixa0, 15)),
+              "ring alert answered with AT+SBDIXA within %.0fs" % (time.time() - t0))
+        check(bool(wait_for(lambda: not modem.gateway_mt, 15)), "command collected through the ring alert")
         got = wait_for(lambda: [p for _, p in modem.sent_mo[n_mo:]
-                                if any(m.get_type() == "COMMAND_ACK" for m in parse_mo(p))], 70)
-        check(bool(got), "COMMAND_ACK reported over the satellite")
+                                if any(m.get_type() == "COMMAND_ACK" for m in parse_mo(p))], 45)
+        check(bool(got), "boat replied with a report although disarmed (%.0fs after the command)" % (time.time() - t0))
         if got:
             ms = parse_mo(got[0])
             acks = [m for m in ms if m.get_type() == "COMMAND_ACK"]
@@ -218,36 +236,66 @@ def main():
             check(bool(hl2s) and hl2s[0].custom_mode == 4, "report HL2 shows HOLD mode after uplinked SET_MODE")
         check(bool(wait_for(lambda: [h for h in gcs.heartbeats[-3:] if h.custom_mode == 4], 5)),
               "vehicle is in HOLD on the normal link too")
+        # 2 commands (63 bytes) = 2 credits; reply HL2 + 2 acks (72 bytes) = 2 credits
+        check(modem.credits - c0 <= 4, "two commands + reply cost %d credits" % (modem.credits - c0))
+        s0 = modem.sessions
+        time.sleep(45)
+        check(modem.sessions == s0, "silent again after the reply")
 
-        # ---- mailbox drain: several queued MT messages ----
+        # ---- several commands: rings drain the queue, then one report ----
+        n_mo = len(modem.sent_mo)
         for _ in range(3):
             modem.queue_mt(mt_frames(mav2.MAVLink_command_long_message(
                 SYSID, 1, mavutil.mavlink.MAV_CMD_DO_SET_RELAY, 0, 0, 0, 0, 0, 0, 0, 0)))
-        sessions_before = modem.sessions
-        check(bool(wait_for(lambda: not modem.gateway_mt and modem.sessions >= sessions_before + 3, 60)),
-              "queued MT messages drained in quick mailbox sessions")
-        drain_cmds = [c for c in modem.commands if c == "AT+SBDD0"]
-        check(len(drain_cmds) >= 2, "drain sessions are mailbox-only (AT+SBDD0, no telemetry)")
+        check(bool(wait_for(lambda: not modem.gateway_mt, 60)), "queued commands drained")
+        check(bool(wait_for(lambda: len(modem.sent_mo) > n_mo, 40)), "one report after the drain")
+        time.sleep(5)
+        check(len(modem.sent_mo) == n_mo + 1, "exactly one report for the batch (%d)" % (len(modem.sent_mo) - n_mo))
 
-        # ---- modem reset + corrupted MT checksum during a read ----
-        time.sleep(20)  # let the report session after the drain go out
+        # ---- corrupted MT checksum on a ring-triggered read ----
+        time.sleep(5)
+        modem.corrupt_next_sbdrb = 1
+        reads_before = modem.commands.count("AT+SBDRB")
         modem.queue_mt(mt_frames(mav2.MAVLink_command_long_message(
             SYSID, 1, mavutil.mavlink.MAV_CMD_DO_SET_RELAY, 0, 0, 1, 0, 0, 0, 0, 0)))
-        modem.corrupt_next_sbdrb = 1
-        reads_before = len([c for c in modem.commands if c == "AT+SBDRB"])
         check(bool(wait_for(lambda: not modem.gateway_mt, 45)), "MT picked up despite corrupted checksum")
         reads = wait_for(lambda: max(0, modem.commands.count("AT+SBDRB") - reads_before - 1), 15) or 0
         check(reads >= 1, "MT read retried after bad checksum (%d retries)" % reads)
         time.sleep(3)
         check(not gcs.text_seen("uplink message lost"), "MT not lost: the retry read it intact")
+        time.sleep(25)  # its report
 
-        time.sleep(20)
+        # ---- missed ring: RCK_MBOX mailbox check is the backstop ----
+        modem.ring_enabled_network = False
+        gcs.set_param("RCK_MBOX", 40)
+        t0 = time.time()
+        modem.queue_mt(mt_frames(mav2.MAVLink_command_long_message(
+            SYSID, 1, mavutil.mavlink.MAV_CMD_DO_SET_RELAY, 0, 0, 0, 0, 0, 0, 0, 0)))
+        check(bool(wait_for(lambda: not modem.gateway_mt, 70)),
+              "missed ring: RCK_MBOX check collected the command after %.0fs" % (time.time() - t0))
+        gcs.set_param("RCK_MBOX", 0)
+        modem.ring_enabled_network = True
+        time.sleep(25)  # its report
+
+        # ---- armed: a report every RCK_PERIOD without any command ----
+        check(gcs.arm(True), "armed")
+        n_mo = len(modem.sent_mo)
+        check(bool(wait_for(lambda: len(modem.sent_mo) >= n_mo + 2, 80)), "armed: periodic reports without commands")
+        if len(modem.sent_mo) >= n_mo + 2:
+            gap = modem.sent_mo[n_mo + 1][0] - modem.sent_mo[n_mo][0]
+            check(25 <= gap <= 40, "armed report interval %.0fs (RCK_PERIOD=30)" % gap)
+            check(all(parse_mo(p)[0].get_type() == "HIGH_LATENCY2" for _, p in modem.sent_mo[n_mo:n_mo + 2]),
+                  "periodic reports carry HIGH_LATENCY2")
+
+        # ---- modem reset + line noise (armed, so reports keep coming) ----
         k0_before = modem.commands.count("AT&K0")
+        mta_before = modem.commands.count("AT+SBDMTA=1")
         modem.reset_modem()
         modem.inject_garbage(b"\x00\xff garbage +SBDIX: 9,9\r\nREADY\r\n")
         n_mo = len(modem.sent_mo)
         check(bool(wait_for(lambda: len(modem.sent_mo) > n_mo, 150)), "sessions continue after modem reset + line noise")
         check(modem.commands.count("AT&K0") > k0_before, "modem re-configured (AT&K0) after its reset")
+        check(modem.commands.count("AT+SBDMTA=1") > mta_before, "ring alerts re-enabled after the reset")
 
         # ---- network failure backoff ----
         modem.sbdix_status = [32, 32]
@@ -255,6 +303,13 @@ def main():
         check(gcs.wait_text("session failed", 45, idx), "failed session reported")
         n_mo = len(modem.sent_mo)
         check(bool(wait_for(lambda: len(modem.sent_mo) > n_mo, 100)), "recovered after failed sessions")
+
+        # ---- disarmed again: reports stop ----
+        check(gcs.arm(False), "disarmed")
+        time.sleep(5)
+        s0 = modem.sessions
+        time.sleep(45)
+        check(modem.sessions == s0, "disarmed: periodic reports stop")
 
         # ---- link restored: hysteresis ----
         idx = len(gcs.texts)

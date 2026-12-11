@@ -69,12 +69,12 @@ const AP_Param::GroupInfo AP_RockBlock::var_info[] = {
     AP_GROUPINFO("FORCEHL", 2, AP_RockBlock, _force_hl, int8_t(ForceHL::LINK_LOSS)),
 
     // @Param: PERIOD
-    // @DisplayName: Satellite report period
-    // @Description: Interval between satellite sessions while in high latency mode. Each session sends the latest HIGH_LATENCY2 (one 50 byte credit) and checks the mailbox for commands.
+    // @DisplayName: Satellite report period when armed
+    // @Description: While in high latency mode and armed, send a HIGH_LATENCY2 report (1 credit) this often. Each report also collects any queued commands. See RCK_PER_DIS for disarmed.
     // @Units: s
     // @Range: 30 3600
     // @User: Standard
-    AP_GROUPINFO("PERIOD", 3, AP_RockBlock, _period_s, 300),
+    AP_GROUPINFO("PERIOD", 3, AP_RockBlock, _period_s, 600),
 
     // @Param: TIMEOUT
     // @DisplayName: Link loss timeout
@@ -105,6 +105,29 @@ const AP_Param::GroupInfo AP_RockBlock::var_info[] = {
     // @Bitmask: 0:NoAckReport,1:AcceptFirstMT,2:Debug
     // @User: Advanced
     AP_GROUPINFO("OPTIONS", 7, AP_RockBlock, _options, 0),
+
+    // @Param: PER_DIS
+    // @DisplayName: Satellite report period when disarmed
+    // @Description: While in high latency mode and disarmed, send a HIGH_LATENCY2 report this often. 0: never; the boat then reports only when satellite mode starts, when it arms, and in reply to uplinked commands (which reach it through ring alerts).
+    // @Units: s
+    // @Range: 0 86400
+    // @User: Standard
+    AP_GROUPINFO("PER_DIS", 8, AP_RockBlock, _period_disarmed_s, 0),
+
+    // @Param: RING
+    // @DisplayName: Ring alerts
+    // @Description: Enable Iridium ring alerts: the network tells the modem when a command is waiting, and the boat collects it at once and replies with a report. Ring alerts are free; without them commands only arrive with reports (or RCK_MBOX checks). The network rings the location of the last session, so they work once the first report has gone out.
+    // @Values: 0:Disabled,1:Enabled
+    // @User: Standard
+    AP_GROUPINFO("RING", 9, AP_RockBlock, _ring, 1),
+
+    // @Param: MBOX
+    // @DisplayName: Mailbox check period
+    // @Description: While in high latency mode, check for queued commands if no satellite session has run for this long, as a backstop for missed ring alerts. An empty mailbox check costs 1 credit. 0: never.
+    // @Units: s
+    // @Range: 0 86400
+    // @User: Advanced
+    AP_GROUPINFO("MBOX", 10, AP_RockBlock, _mbox_s, 0),
 
     AP_GROUPEND
 };
@@ -224,6 +247,30 @@ uint32_t AP_RockBlock::period_ms() const
     return uint32_t(constrain_int16(_period_s.get(), 30, 3600)) * 1000U;
 }
 
+// report period for the current arming state; 0 = no periodic reports
+uint32_t AP_RockBlock::report_period_ms() const
+{
+    if (hal.util->get_soft_armed()) {
+        return period_ms();
+    }
+    return uint32_t(constrain_int32(_period_disarmed_s.get(), 0, 86400)) * 1000U;
+}
+
+/*
+  schedule the next periodic report from the last good one (or now), for
+  the current arming state
+ */
+void AP_RockBlock::reschedule_periodic(uint32_t now_ms)
+{
+    const uint32_t p = report_period_ms();
+    if (p == 0) {
+        _periodic_pending = false;
+        return;
+    }
+    _next_periodic_ms = (_last_full_ok_ms != 0 ? _last_full_ok_ms : now_ms) + p;
+    _periodic_pending = true;
+}
+
 void AP_RockBlock::handle_heartbeat(mavlink_channel_t chan, const mavlink_message_t &msg)
 {
     if (!enabled()) {
@@ -291,7 +338,13 @@ void AP_RockBlock::update_high_latency_state(uint32_t now_ms)
         _hl2_ms = 0;
         _first_session_pending = true;
         _discard_stale = true;
+        // one report when satellite mode starts, whatever the arming
+        // state: it tells the cloud the boat is now on satellite, and the
+        // session registers the modem so ring alerts can reach it
         _next_periodic_ms = now_ms;
+        _periodic_pending = true;
+        _full_retry = true;
+        _was_armed = hal.util->get_soft_armed();
         _extra_pending = false;
         _report_pending = false;
         _consecutive_session_failures = 0;
@@ -415,13 +468,35 @@ void AP_RockBlock::run_sessions(uint32_t now_ms)
         handle_result(_result, now_ms);
     }
 
-    if (!_hl_active || !_gcs_attached || _sbd.busy() || !_sbd.ready()) {
+    if (!_hl_active) {
+        // the normal link is up: anything queued at the gateway is stale
+        // and is collected (and discarded) when satellite mode next starts
+        _sbd.clear_ring();
         return;
     }
 
-    const bool periodic_due = int32_t(now_ms - _next_periodic_ms) >= 0;
+    // arming changes the report period (by default: none when disarmed)
+    const bool armed = hal.util->get_soft_armed();
+    if (armed != _was_armed) {
+        _was_armed = armed;
+        if (!_full_retry) {
+            reschedule_periodic(now_ms);
+        }
+    }
+
+    if (!_gcs_attached || _sbd.busy() || !_sbd.ready()) {
+        return;
+    }
+
+    const bool periodic_due = _periodic_pending && int32_t(now_ms - _next_periodic_ms) >= 0;
     const bool extra_due = _extra_pending && int32_t(now_ms - _next_extra_ms) >= 0;
-    if (!periodic_due && !extra_due) {
+    // a ring alert: a command is waiting at the gateway; collect it now,
+    // unless a failed attempt put it on the backoff schedule
+    const bool ring_due = _ring.get() != 0 && _sbd.ring_pending() &&
+                          (!_extra_pending || int32_t(now_ms - _next_extra_ms) >= 0);
+    const uint32_t mbox_ms = uint32_t(constrain_int32(_mbox_s.get(), 0, 86400)) * 1000U;
+    const bool mbox_due = mbox_ms != 0 && now_ms - _last_session_ms >= mbox_ms;
+    if (!periodic_due && !extra_due && !ring_due && !mbox_due) {
         return;
     }
 
@@ -444,10 +519,11 @@ void AP_RockBlock::run_sessions(uint32_t now_ms)
         return;
     }
     _session_full = full;
+    _session_ring = ring_due;
     _last_mo_len = len;
     _first_session_pending = false;
     if (option_set(Option::DEBUG)) {
-        GCS_SEND_TEXT(MAV_SEVERITY_DEBUG, "RockBlock: session start (%u bytes)", unsigned(len));
+        GCS_SEND_TEXT(MAV_SEVERITY_DEBUG, "RockBlock: session start (%u bytes%s)", unsigned(len), ring_due ? ", ring" : "");
     }
 }
 
@@ -482,6 +558,7 @@ void AP_RockBlock::handle_result(const AP_RockBlock_SBD::Result &r, uint32_t now
             _sessions_ok++;
         }
         _last_session_ok_ms = now_ms;
+        _last_session_ms = now_ms;
         _consecutive_session_failures = 0;
         _last_mt_queued = r.mt_queued;
         if (r.mt_queued == 0) {
@@ -499,7 +576,9 @@ void AP_RockBlock::handle_result(const AP_RockBlock_SBD::Result &r, uint32_t now
         _acks_in_flight = 0;
 
         if (_session_full) {
-            _next_periodic_ms = now_ms + period_ms();
+            _last_full_ok_ms = now_ms;
+            _full_retry = false;
+            reschedule_periodic(now_ms);
             _report_pending = false;
         }
         if (injected && !option_set(Option::NO_ACK_REPORT)) {
@@ -531,8 +610,18 @@ void AP_RockBlock::handle_result(const AP_RockBlock_SBD::Result &r, uint32_t now
     }
     const uint8_t shift = MIN(_consecutive_session_failures - 1, 5);
     const uint32_t backoff_ms = MIN(RETRY_BASE_MS << shift, period_ms());
+    _last_session_ms = now_ms;
     if (_session_full) {
+        // a report that was due (activation, periodic, reply) is retried
+        // whatever the arming state
         _next_periodic_ms = now_ms + backoff_ms;
+        _periodic_pending = true;
+        _full_retry = true;
+    } else if (_session_ring) {
+        // the ring is still pending in the modem only until it gives up;
+        // retry collecting the command on the backoff schedule
+        _extra_pending = true;
+        _next_extra_ms = now_ms + backoff_ms;
     } else {
         _extra_pending = true;
         _next_extra_ms = now_ms + backoff_ms;
@@ -556,7 +645,7 @@ void AP_RockBlock::send_link_status(uint32_t now_ms)
     pkt.failed_sessions = _sessions_failed;
     pkt.successful_sessions = _sessions_ok;
     pkt.signal_quality = uint8_t(signal < 0 ? 0 : signal);
-    pkt.ring_pending = 0;
+    pkt.ring_pending = uint8_t(_sbd.ring_pending() ? 1 : 0);
     pkt.tx_session_pending = uint8_t((_hl_active || _sbd.busy()) ? 1 : 0);
     pkt.rx_session_pending = uint8_t(_last_mt_queued > 0 ? 1 : 0);
     gcs().send_to_active_channels(MAVLINK_MSG_ID_ISBD_LINK_STATUS, (const char *)&pkt);
@@ -633,6 +722,7 @@ void AP_RockBlock::update()
     update_high_latency_state(now_ms);
 
     if (_modem_uart != nullptr) {
+        _sbd.set_ring_alerts(_ring.get() != 0);
         _sbd.update(now_ms);
         run_sessions(now_ms);
         if (_sbd.imei()[0] != 0 && strncmp(_reported_imei, _sbd.imei(), sizeof(_reported_imei)) != 0) {

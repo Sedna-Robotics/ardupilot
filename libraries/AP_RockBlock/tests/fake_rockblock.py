@@ -28,6 +28,13 @@ class FakeRockBlock:
         self.send_lock = threading.Lock()
         self.echo = True
         self.flow_control = True      # power-on default (&K3): SBD writes stall until AT&K0
+        self.ring_alerts = False      # AT+SBDMTA
+        self.areg = 0                 # AT+SBDAREG
+        self.registered = False       # any successful SBDIX registers the modem
+        self.ring_enabled_network = True   # set False to simulate a missed ring
+        self.rings_sent = 0
+        self.credits = 0              # Rock7 billing: 1 per 50 bytes each way, 1 per empty mailbox check
+        self.sbdixa_count = 0
         self.mo_buffer = b""
         self.mt_buffer = b""
         self.momsn = 0
@@ -52,16 +59,35 @@ class FakeRockBlock:
         self._thread.start()
 
     # ---- test controls ----
-    def queue_mt(self, payload):
+    def queue_mt(self, payload, ring=True):
         assert len(payload) <= 270
         with self.lock:
             self.gateway_mt.append(bytes(payload))
+        if ring:
+            threading.Thread(target=self._ring, daemon=True).start()
+
+    def _ring(self):
+        # the gateway rings a registered modem, and once more 20 s later
+        # if the message has not been collected
+        for attempt in range(2):
+            if attempt:
+                time.sleep(20)
+            with self.lock:
+                waiting = bool(self.gateway_mt)
+                ok = self.ring_alerts and self.registered and self.ring_enabled_network and not self.silent
+            if not waiting:
+                return
+            if ok:
+                self.rings_sent += 1
+                self._send(b"\r\nSBDRING\r\n")
 
     def reset_modem(self):
         """power-cycle: echo on, buffers cleared"""
         with self.lock:
             self.echo = True
             self.flow_control = True
+            self.ring_alerts = False
+            self.areg = 0
             self.mo_buffer = b""
             self.mt_buffer = b""
 
@@ -148,7 +174,13 @@ class FakeRockBlock:
         if self.echo:
             self._send(line + b"\r")
         cmd = line.upper()
-        if cmd == b"AT" or cmd == b"AT+SBDMTA=0":
+        if cmd == b"AT":
+            self._reply(b"OK")
+        elif cmd in (b"AT+SBDMTA=0", b"AT+SBDMTA=1"):
+            self.ring_alerts = cmd.endswith(b"1")
+            self._reply(b"OK")
+        elif cmd.startswith(b"AT+SBDAREG="):
+            self.areg = int(cmd[11:] or b"0")
             self._reply(b"OK")
         elif cmd == b"AT&K0":
             self.flow_control = False
@@ -181,7 +213,9 @@ class FakeRockBlock:
                 return
             self._wb_expect = n
             self._reply(b"READY")
-        elif cmd == b"AT+SBDIX":
+        elif cmd in (b"AT+SBDIX", b"AT+SBDIXA"):
+            if cmd == b"AT+SBDIXA":
+                self.sbdixa_count += 1
             threading.Thread(target=self._sbdix, daemon=True).start()
         elif cmd == b"AT+SBDRB":
             with self.lock:
@@ -204,6 +238,7 @@ class FakeRockBlock:
             ok = mo_status <= 4
             mt_status, mt_len = 0, 0
             if ok:
+                self.registered = True
                 if self.mo_buffer:
                     self.momsn += 1
                     self.sent_mo.append((time.time(), self.mo_buffer))
@@ -211,6 +246,11 @@ class FakeRockBlock:
                     self.mt_buffer = self.gateway_mt.pop(0)
                     self.mtmsn += 1
                     mt_status, mt_len = 1, len(self.mt_buffer)
+            if ok:
+                mo_len = len(self.mo_buffer)
+                self.credits += -(-mo_len // 50) + -(-mt_len // 50)
+                if mo_len == 0 and mt_len == 0:
+                    self.credits += 1
             queued = len(self.gateway_mt)
             reply = b"+SBDIX: %d, %d, %d, %d, %d, %d" % (mo_status, self.momsn, mt_status, self.mtmsn, mt_len, queued)
         self._reply(reply, b"OK")

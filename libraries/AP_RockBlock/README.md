@@ -26,14 +26,30 @@ The driver sits between that port and the modem:
 
 Sessions:
 
-- **Periodic:** every `RCK_PERIOD` while high latency mode is on. The first
-  one runs as soon as the first HIGH_LATENCY2 is ready.
-- **Drain:** while the gateway reports queued MT messages, mailbox-only
-  sessions every 5 s collect them without sending telemetry.
-- **Report:** 15 s after acting on uplinked commands (once the queue is
-  empty), a session sends their results and the new state. Turn off with
-  `RCK_OPTIONS` bit 0.
-- **Retry:** after a failed session, retry after 30 s, doubling up to `RCK_PERIOD`.
+- **Activation:** one report as soon as satellite mode starts, armed or not.
+  It tells the cloud the boat is on satellite, and registers the modem so
+  ring alerts can reach it.
+- **Periodic:** every `RCK_PERIOD` (600 s) while armed; every `RCK_PER_DIS`
+  while disarmed (0 = never, the default). Arming starts reports at once if
+  one is overdue.
+- **Ring alert** (`RCK_RING`, default on):
+  - When the gateway has a command waiting, it sends `SBDRING`, and once more
+    20 s later. Ring alerts are free.
+  - The boat collects the command at once with a mailbox-only `AT+SBDIXA`
+    session.
+  - Ring alerts go to the location of the last session (spot beams are
+    ~250 miles across). Automatic registration (`AT+SBDAREG`) stays off,
+    because each registration costs a credit.
+- **Report:** 15 s after acting on uplinked commands (once the gateway queue
+  is empty), a report is sent with their results and the new state, **armed
+  or not**. Turn off with `RCK_OPTIONS` bit 0.
+- **Drain:** while the gateway reports more queued messages, mailbox-only
+  sessions every 5 s collect them.
+- **Mailbox backstop** (`RCK_MBOX`, default 0 = off): a mailbox check after
+  this long without any session, in case a ring alert was missed. An empty
+  check costs 1 credit.
+- **Retry:** a failed report or collection is retried after 30 s, doubling
+  up to `RCK_PERIOD`, whatever the arming state.
 
 **Stale commands.** Everything collected from the gateway when high latency
 mode starts is discarded until the queue has been empty once (it may have
@@ -80,7 +96,10 @@ Cube:
 | `CAN_D1_UC_S1_PRO` | 52 | RockBLOCK |
 | `RCK_ENABLE` | 1 | reboot |
 | `RCK_FORCEHL` | 2 | 0 = GCS command only, 1 = always on |
-| `RCK_PERIOD` | 300 | seconds between reports |
+| `RCK_PERIOD` | 600 | seconds between reports while armed |
+| `RCK_PER_DIS` | 0 | seconds between reports while disarmed (0 = never) |
+| `RCK_RING` | 1 | ring alerts |
+| `RCK_MBOX` | 0 | mailbox backstop period (0 = off) |
 | `RCK_TIMEOUT` | 60 | link heartbeat missing this long → satellite on |
 | `RCK_HOLD` | 120 | link heartbeat back this long → satellite off |
 | `RCK_LNK_COMP` | 188 | |
@@ -100,15 +119,24 @@ The driver uses one MAVLink channel (8 on this board).
 
 ## Credits
 
-Rock7 charges 1 credit per 50 bytes sent or received, and 1 credit for an
-empty mailbox check.
+Rock7 charges:
 
-- A periodic report costs 1 credit.
-- A report with acks costs 2.
-- An uplinked command costs 1 or 2, plus the report that follows it.
+- 1 credit per 50 bytes sent or received;
+- 1 credit for an empty mailbox check;
+- 1 credit for an SBD registration.
 
-At `RCK_PERIOD` 300 that is about 290 credits a day while on satellite, and
-nothing while the normal link is up.
+Ring alerts are free.
+
+While on satellite:
+
+- Activation: 1 credit, once.
+- Disarmed and idle: nothing.
+- Each command: 1 credit for the command (2 if several are batched into one
+  message over 50 bytes), plus 2 for the reply (HIGH_LATENCY2 is 50 bytes,
+  and the acks push it into a second credit). SET_MODE has no ack.
+- Armed: 1 credit every 10 minutes, about 144 a day.
+
+Nothing is spent while the normal link is up.
 
 ## Tests
 
@@ -122,6 +150,12 @@ It paces bytes at 19200 baud, and SBD writes stall until `AT&K0` after a reset.
 The test covers:
 
 - failover and hysteresis, including flapping;
+- no sessions or credits while disarmed and idle;
+- a ring alert collected with `AT+SBDIXA` and answered with a report while disarmed;
+- several commands drained, then a single report;
+- a missed ring caught by `RCK_MBOX`;
+- armed periodic reports at `RCK_PERIOD`, stopping again on disarm;
+- ring alerts re-enabled after a modem reset;
 - MAVLink 1 framing;
 - stale-command discard;
 - command execution and ack reporting;

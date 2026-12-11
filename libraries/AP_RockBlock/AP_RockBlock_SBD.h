@@ -65,6 +65,17 @@ public:
 
     void init(AP_HAL::UARTDriver *uart);
 
+    /*
+      ring alerts: with them on (AT+SBDMTA=1) the modem reports "SBDRING"
+      when the gateway has an MT message waiting. The network rings the
+      location of the last registration, which every SBDIX session makes.
+      Changing this re-configures the modem.
+     */
+    void set_ring_alerts(bool enable);
+    // a ring alert arrived and no session has collected the mailbox since
+    bool ring_pending() const { return _ring_pending; }
+    void clear_ring() { _ring_pending = false; }
+
     // drive the state machine; now_ms is AP_HAL::millis() (passed in for tests)
     void update(uint32_t now_ms);
 
@@ -79,6 +90,8 @@ public:
       idle or len is too big; in that case no session is started.
      */
     bool start_session(const uint8_t *mo, uint16_t len, uint32_t now_ms);
+    // number of ring alerts seen (for status reporting)
+    uint16_t rings_seen() const { return _rings_seen; }
 
     // fetch the result of the last finished session; returns false if none
     bool take_result(Result &r);
@@ -115,14 +128,15 @@ private:
         PROBE,          // AT
         ECHO_OFF,       // ATE0
         FLOW_OFF,       // AT&K0
-        RING_OFF,       // AT+SBDMTA=0
+        RING_CFG,       // AT+SBDMTA=0/1
+        AREG_CFG,       // AT+SBDAREG=0 (no automatic registration)
         CLEAR_BOTH,     // AT+SBDD2
         READ_IMEI,      // AT+CGSN
         SIGNAL,         // AT+CSQF
         WRITE_MO_CMD,   // AT+SBDWB=n -> READY
         WRITE_MO_DATA,  // <payload><checksum> -> 0 OK
         CLEAR_MO,       // AT+SBDD0
-        SBDIX,          // AT+SBDIX
+        SBDIX,          // AT+SBDIX, or AT+SBDIXA answering a ring alert
         READ_MT,        // AT+SBDRB (binary reply)
     };
 
@@ -171,6 +185,9 @@ private:
     uint32_t _resync_start_ms;
     uint32_t _last_rx_ms;
     bool _mt_retry_pending;     // re-read the MT buffer once resynchronised
+    bool _ring_enabled;         // configure ring alerts and automatic registration
+    bool _ring_pending;
+    uint16_t _rings_seen;
     uint16_t _reprobes;
     bool _step_got_value;       // a value line arrived (status digit, +SBDIX, IMEI, ...)
     int16_t _wb_status;         // SBDWB data status digit

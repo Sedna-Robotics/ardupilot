@@ -84,6 +84,21 @@ void AP_RockBlock_SBD::send_cmd(const char *cmd, Step step, Wait wait, uint32_t 
     }
 }
 
+void AP_RockBlock_SBD::set_ring_alerts(bool enable)
+{
+    if (enable == _ring_enabled) {
+        return;
+    }
+    _ring_enabled = enable;
+    if (!enable) {
+        _ring_pending = false;
+    }
+    if (_state != State::UNPROBED) {
+        // apply it with a full re-configuration once nothing is in flight
+        _modem_reset = true;
+    }
+}
+
 bool AP_RockBlock_SBD::start_session(const uint8_t *mo, uint16_t len, uint32_t now_ms)
 {
     if (_uart == nullptr || _state != State::IDLE || _step != Step::NONE || _session_active || _resync || _modem_reset) {
@@ -357,9 +372,19 @@ bool AP_RockBlock_SBD::parse_imei(const char *line)
 
 void AP_RockBlock_SBD::process_line(const char *line, uint32_t now_ms)
 {
+    if (strcmp(line, "SBDRING") == 0) {
+        // ring alert: the gateway holds an MT message for us. Unsolicited,
+        // so it can arrive at any time, including between transactions.
+        if (_ring_enabled) {
+            _ring_pending = true;
+            if (_rings_seen < UINT16_MAX) {
+                _rings_seen++;
+            }
+        }
+        return;
+    }
     if (_step == Step::NONE) {
-        // unsolicited (e.g. SBDRING with ring alerts off on another
-        // firmware, or noise); nothing is waiting for it
+        // unsolicited noise; nothing is waiting for it
         return;
     }
     if (strncmp(line, "AT", 2) == 0) {
@@ -369,11 +394,6 @@ void AP_RockBlock_SBD::process_line(const char *line, uint32_t now_ms)
         if (_echo_off) {
             _modem_reset = true;
         }
-        return;
-    }
-    if (strcmp(line, "SBDRING") == 0) {
-        // ring alert (back on after a modem reset); the mailbox is checked
-        // on our own schedule anyway
         return;
     }
     if (strcmp(line, "OK") == 0) {
@@ -503,9 +523,16 @@ void AP_RockBlock_SBD::next_config_step(uint32_t now_ms)
         send_cmd("AT&K0\r", Step::FLOW_OFF, Wait::OK, CMD_TIMEOUT_MS, now_ms);
         break;
     case Step::FLOW_OFF:
-        send_cmd("AT+SBDMTA=0\r", Step::RING_OFF, Wait::OK, CMD_TIMEOUT_MS, now_ms);
+        send_cmd(_ring_enabled ? "AT+SBDMTA=1\r" : "AT+SBDMTA=0\r", Step::RING_CFG, Wait::OK, CMD_TIMEOUT_MS, now_ms);
         break;
-    case Step::RING_OFF:
+    case Step::RING_CFG:
+        // automatic registration stays off: each SBD registration costs a
+        // credit. Ring alerts go to the location of the last registration,
+        // every SBDIX session registers (activation, armed reports, replies),
+        // and an Iridium spot beam is ~250 miles across: plenty for a boat
+        send_cmd("AT+SBDAREG=0\r", Step::AREG_CFG, Wait::OK, CMD_TIMEOUT_MS, now_ms);
+        break;
+    case Step::AREG_CFG:
         send_cmd("AT+SBDD2\r", Step::CLEAR_BOTH, Wait::OK, CMD_TIMEOUT_MS, now_ms);
         break;
     case Step::CLEAR_BOTH:
@@ -557,7 +584,8 @@ void AP_RockBlock_SBD::step_succeeded(uint32_t now_ms)
     case Step::PROBE:
     case Step::ECHO_OFF:
     case Step::FLOW_OFF:
-    case Step::RING_OFF:
+    case Step::RING_CFG:
+    case Step::AREG_CFG:
     case Step::CLEAR_BOTH:
     case Step::READ_IMEI:
         if (_state == State::SESSION && step == Step::ECHO_OFF) {
@@ -579,11 +607,17 @@ void AP_RockBlock_SBD::step_succeeded(uint32_t now_ms)
 
     case Step::WRITE_MO_DATA:
     case Step::CLEAR_MO:
-        send_cmd("AT+SBDIX\r", Step::SBDIX, Wait::OK, SBDIX_TIMEOUT_MS, now_ms);
+        // SBDIXA tells the network this session answers a ring alert, so
+        // it stops repeating it
+        send_cmd(_ring_pending ? "AT+SBDIXA\r" : "AT+SBDIX\r", Step::SBDIX, Wait::OK, SBDIX_TIMEOUT_MS, now_ms);
         return;
 
     case Step::SBDIX:
         _result.mo_ok = (_result.mo_status >= 0 && _result.mo_status <= 4);
+        if (_result.mo_ok) {
+            // the session checked the mailbox, which answers any ring alert
+            _ring_pending = false;
+        }
         if (_result.mt_status == 1) {
             begin_mt_read(now_ms);
             return;
@@ -612,7 +646,8 @@ void AP_RockBlock_SBD::step_failed(uint32_t now_ms)
     case Step::PROBE:
     case Step::ECHO_OFF:
     case Step::FLOW_OFF:
-    case Step::RING_OFF:
+    case Step::RING_CFG:
+    case Step::AREG_CFG:
     case Step::CLEAR_BOTH:
     case Step::READ_IMEI:
         if (_state == State::SESSION && step == Step::ECHO_OFF) {

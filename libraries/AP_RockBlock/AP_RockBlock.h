@@ -96,6 +96,9 @@ private:
     AP_Int16 _hold_s;
     AP_Int16 _link_compid;
     AP_Int16 _options;
+    AP_Int32 _period_disarmed_s;
+    AP_Int8 _ring;
+    AP_Int32 _mbox_s;
 
     // virtual MAVLink High Latency port the GCS code talks to
     class Port : public AP_SerialManager::RegisteredPort {
@@ -162,7 +165,13 @@ private:
     uint32_t _hl_enabled_ms;
     bool _first_session_pending;   // the next session is the first since enabling
     bool _discard_stale;           // drop MT until the gateway queue has been emptied once
-    uint32_t _next_periodic_ms;    // next telemetry session
+    uint32_t _next_periodic_ms;    // next telemetry session (if _periodic_pending)
+    bool _periodic_pending;
+    bool _full_retry;              // the pending telemetry session retries a failed one
+    bool _session_ring;            // the running session answers a ring alert
+    bool _was_armed;
+    uint32_t _last_full_ok_ms;     // last telemetry session that got through
+    uint32_t _last_session_ms;     // last session of any kind (for RCK_MBOX)
     uint32_t _next_extra_ms;       // next drain/report session (if _extra_pending)
     bool _extra_pending;
     bool _report_pending;          // uplinked commands were acted on; report results
@@ -178,6 +187,8 @@ private:
     uint16_t build_mo(uint8_t *buf, uint16_t space, uint32_t now_ms);
     void handle_result(const AP_RockBlock_SBD::Result &r, uint32_t now_ms);
     uint32_t period_ms() const;
+    uint32_t report_period_ms() const;
+    void reschedule_periodic(uint32_t now_ms);
 
     // reporting
     uint32_t _last_status_ms;
