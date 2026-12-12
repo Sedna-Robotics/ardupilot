@@ -49,7 +49,9 @@ Sessions:
   this long without any session, in case a ring alert was missed. An empty
   check costs 1 credit.
 - **Retry:** a failed report or collection is retried after 30 s, doubling
-  up to `RCK_PERIOD`, whatever the arming state.
+  up to `RCK_PERIOD`, whatever the arming state. While a ring alert is
+  pending, retries happen at least every 60 s: a command is waiting, and
+  failed sessions cost nothing.
 
 **Stale commands.** Everything collected from the gateway when high latency
 mode starts is discarded until the queue has been empty once (it may have

@@ -43,6 +43,10 @@ static constexpr uint32_t DRAIN_INTERVAL_MS = 5000;
 static constexpr uint32_t REPORT_DELAY_MS = 15000;
 // first retry delay after a failed session; doubles up to RCK_PERIOD
 static constexpr uint32_t RETRY_BASE_MS = 30000;
+// a command is waiting (ring alert): retry collecting it at least this often.
+// Failed sessions cost no credits, and with marginal signal the next
+// attempt may get through
+static constexpr uint32_t RING_RETRY_MAX_MS = 60000;
 // ISBD_LINK_STATUS rate on the normal links
 static constexpr uint32_t STATUS_INTERVAL_MS = 5000;
 // rate limit for configuration/health warnings
@@ -620,10 +624,9 @@ void AP_RockBlock::handle_result(const AP_RockBlock_SBD::Result &r, uint32_t now
         _periodic_pending = true;
         _full_retry = true;
     } else if (_session_ring) {
-        // the ring is still pending in the modem only until it gives up;
-        // retry collecting the command on the backoff schedule
+        // a command is waiting at the gateway: keep trying to collect it
         _extra_pending = true;
-        _next_extra_ms = now_ms + backoff_ms;
+        _next_extra_ms = now_ms + MIN(backoff_ms, RING_RETRY_MAX_MS);
     } else {
         _extra_pending = true;
         _next_extra_ms = now_ms + backoff_ms;

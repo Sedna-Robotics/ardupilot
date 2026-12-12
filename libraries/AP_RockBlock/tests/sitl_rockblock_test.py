@@ -246,6 +246,18 @@ def main():
         time.sleep(45)
         check(modem.sessions == s0, "silent again after the reply")
 
+        # ---- ring collection fails (no signal): retried at least once a minute ----
+        modem.sbdix_status = [32, 32, 32, 32]
+        ixa0 = modem.sbdixa_count
+        t0 = time.time()
+        modem.queue_mt(mt_frames(mav2.MAVLink_command_long_message(
+            SYSID, 1, mavutil.mavlink.MAV_CMD_DO_SET_RELAY, 0, 0, 0, 0, 0, 0, 0, 0)))
+        check(bool(wait_for(lambda: not modem.gateway_mt, 260)),
+              "ring command collected after 4 failed attempts (%.0fs)" % (time.time() - t0))
+        check(time.time() - t0 <= 30 + 60 + 60 + 60 + 30, "ring retries capped at 60 s")
+        check(modem.sbdixa_count - ixa0 >= 5, "every retry answers the ring with SBDIXA (%d)" % (modem.sbdixa_count - ixa0))
+        time.sleep(25)  # its report
+
         # ---- several commands: rings drain the queue, then one report ----
         n_mo = len(modem.sent_mo)
         for _ in range(3):
