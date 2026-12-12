@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SITL test of relay duty cycling (Sedna: MAV_CMD_DO_SET_RELAY param2=2) and
+SITL test of relay duty cycling (Sedna: MAV_CMD_DO_SET_RELAY param2=3) and
 RELAY_MODE_STATUS.
 
   ./waf configure --board sitl && ./waf rover
@@ -131,14 +131,14 @@ def main():
         check(bool(gaps) and max(gaps) <= 5.6, "status at least every 5 s (max gap %.1fs)" % (max(gaps) if gaps else -1))
 
         # ---- validation ----
-        check(link.relay(0, 2, 0.5, 5) == mavutil.mavlink.MAV_RESULT_DENIED, "on time under 1 s refused")
-        check(link.relay(0, 2, 3, 0) == mavutil.mavlink.MAV_RESULT_DENIED, "off time 0 refused")
-        check(link.relay(5, 2, 3, 3) == mavutil.mavlink.MAV_RESULT_DENIED, "unconfigured relay refused")
+        check(link.relay(0, 3, 0.5, 5) == mavutil.mavlink.MAV_RESULT_DENIED, "on time under 1 s refused")
+        check(link.relay(0, 3, 3, 0) == mavutil.mavlink.MAV_RESULT_DENIED, "off time 0 refused")
+        check(link.relay(5, 3, 3, 3) == mavutil.mavlink.MAV_RESULT_DENIED, "unconfigured relay refused")
 
         # ---- duty cycle 3 s on / 5 s off on relay 1 ----
         t0 = time.time()
         n = len(link.status)
-        check(link.relay(0, 2, 3, 5) == mavutil.mavlink.MAV_RESULT_ACCEPTED, "duty cycle 3 s / 5 s accepted")
+        check(link.relay(0, 3, 3, 5) == mavutil.mavlink.MAV_RESULT_ACCEPTED, "duty cycle 3 s / 5 s accepted")
         st = wait_for(lambda: [m for _, m in link.status[n:] if m.duty & 1], 2)
         check(bool(st) and time.time() - t0 < 1.0, "status sent at once on the change")
         st = link.latest()
@@ -159,7 +159,7 @@ def main():
         check(all(1 <= r <= 5 for _, _, r in samples), "remaining seconds within the phase")
 
         # ---- relay 2 independently ----
-        check(link.relay(1, 2, 2, 2) == mavutil.mavlink.MAV_RESULT_ACCEPTED, "relay 2 duty 2/2")
+        check(link.relay(1, 3, 2, 2) == mavutil.mavlink.MAV_RESULT_ACCEPTED, "relay 2 duty 2/2")
         st = wait_for(lambda: (lambda m: m if m.duty & 0b11 == 0b11 else None)(link.latest()), 2)
         check(bool(st) and st.duty_on_s[0] == 3 and st.duty_on_s[1] == 2, "both relays duty cycling with their own times")
 
@@ -172,12 +172,12 @@ def main():
         check(st.on & 1 and not st.duty & 1, "relay 1 stays on after the override (9 s, > a period)")
         check(st.duty & 2, "relay 2 still duty cycling")
 
-        # ---- OFF overrides too, toggle-style setting 3 still works ----
+        # ---- OFF overrides too; setting 2 is still the toggle ----
         check(link.relay(1, 0) == mavutil.mavlink.MAV_RESULT_ACCEPTED, "relay 2 OFF accepted")
         time.sleep(5)
         st = link.latest()
         check(not st.duty & 2 and not st.on & 2, "relay 2 off and not duty cycling")
-        check(link.relay(1, 3) == mavutil.mavlink.MAV_RESULT_ACCEPTED, "setting 3 still toggles")
+        check(link.relay(1, 2) == mavutil.mavlink.MAV_RESULT_ACCEPTED, "setting 2 still toggles")
         st = wait_for(lambda: (lambda m: m if m.on & 2 else None)(link.latest()), 2)
         check(bool(st), "relay 2 toggled on")
 

@@ -428,11 +428,10 @@ void AP_Relay::set(const uint8_t instance, const bool value)
     }
 
 #if AP_RELAY_DUTY_CYCLE_ENABLED
-    // an explicit on/off (GCS, Iridium, mission, script) overrides a duty cycle
-    if (_duty[instance].active) {
-        _duty[instance].active = false;
-        _mode_status_due = true;
-    }
+    // an explicit on/off (GCS, Iridium, mission, script) overrides a duty
+    // cycle; report the change at once either way
+    _duty[instance].active = false;
+    _mode_status_due = true;
 #endif
 
     set_instance_state(instance, value);

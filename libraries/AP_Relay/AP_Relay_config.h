@@ -6,7 +6,7 @@
 #define AP_RELAY_ENABLED 1
 #endif
 
-// relays can run a duty cycle (Sedna: MAV_CMD_DO_SET_RELAY param2=2),
+// relays can run a duty cycle (Sedna: MAV_CMD_DO_SET_RELAY param2=3),
 // reported in the Sedna RELAY_MODE_STATUS message
 #ifndef AP_RELAY_DUTY_CYCLE_ENABLED
 #define AP_RELAY_DUTY_CYCLE_ENABLED AP_RELAY_ENABLED && !defined(HAL_BUILD_AP_PERIPH)
