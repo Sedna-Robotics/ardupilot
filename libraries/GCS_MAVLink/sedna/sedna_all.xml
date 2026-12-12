@@ -1,0 +1,26 @@
+<?xml version="1.0"?>
+<!--
+  Sedna dialect for ArduPilot: everything ArduPilot normally builds (all.xml)
+  plus the Sedna custom messages the autopilot itself sends.
+
+  The message definitions below are copies of Sedna-Robotics/mavlink-messages
+  (mavlink_sedna_custom.xml), the single source of truth. Keep them identical:
+  the CRC extra is derived from the field list, and the router and Vigil decode
+  with that repository's definitions. Tools/scripts/check_sedna_dialect.py
+  compares them.
+-->
+<mavlink>
+  <include>../../../modules/mavlink/message_definitions/v1.0/all.xml</include>
+  <messages>
+    <message id="12118" name="RELAY_MODE_STATUS">
+      <description>How each relay is being driven, sent by the autopilot (Sedna ArduPilot AP_Relay) every 5 s and at once when a relay's mode changes. Element and bit i is RELAY(i+1), the instance MAV_CMD_DO_SET_RELAY param1 uses. A relay is in one of three states: off, on, or duty cycling (MAV_CMD_DO_SET_RELAY param2=2 with param3 seconds on and param4 seconds off, starting with the on phase). Any plain on/off command (param2=0/1) cancels a duty cycle.</description>
+      <field type="uint32_t" name="time_boot_ms" units="ms">Timestamp (time since autopilot boot).</field>
+      <field type="uint16_t" name="present">Bitmask of configured relays.</field>
+      <field type="uint16_t" name="on">Bitmask of relays whose output is on now (also during a duty cycle's on phase).</field>
+      <field type="uint16_t" name="duty">Bitmask of relays that are duty cycling.</field>
+      <field type="uint32_t[16]" name="duty_on_s" units="s">Duty cycle on time per relay; 0 when not duty cycling.</field>
+      <field type="uint32_t[16]" name="duty_off_s" units="s">Duty cycle off time per relay; 0 when not duty cycling.</field>
+      <field type="uint32_t[16]" name="duty_remaining_s" units="s">Seconds until a duty-cycling relay next switches; 0 when not duty cycling.</field>
+    </message>
+  </messages>
+</mavlink>

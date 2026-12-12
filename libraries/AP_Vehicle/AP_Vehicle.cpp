@@ -697,6 +697,9 @@ const AP_Scheduler::Task AP_Vehicle::scheduler_tasks[] = {
 #if AP_ROCKBLOCK_ENABLED
     SCHED_TASK_CLASS(AP_RockBlock, &vehicle.rockblock,      update,                   20, 200, 249),
 #endif
+#if AP_RELAY_DUTY_CYCLE_ENABLED
+    SCHED_TASK_CLASS(AP_Relay,     &vehicle.relay,          update,                   10,  50, 249),
+#endif
 #if HAL_EFI_ENABLED
     SCHED_TASK_CLASS(AP_EFI,       &vehicle.efi,            update,                   50, 200, 250),
 #endif

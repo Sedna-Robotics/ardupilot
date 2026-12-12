@@ -67,6 +67,24 @@ bool AP_ServoRelayEvents::do_set_servo(uint8_t _channel, uint16_t pwm)
 }
 
 #if AP_RELAY_ENABLED
+#if AP_RELAY_DUTY_CYCLE_ENABLED
+bool AP_ServoRelayEvents::do_set_relay_duty_cycle(uint8_t relay_num, float on_s, float off_s)
+{
+    AP_Relay *relay = AP::relay();
+    if (relay == nullptr || !relay->enabled(relay_num)) {
+        return false;
+    }
+    if (!relay->set_duty_cycle(relay_num, on_s, off_s)) {
+        return false;
+    }
+    if (type == EVENT_TYPE_RELAY && channel == relay_num) {
+        // cancel a DO_REPEAT_RELAY on the same relay
+        repeat = 0;
+    }
+    return true;
+}
+#endif
+
 bool AP_ServoRelayEvents::do_set_relay(uint8_t relay_num, uint8_t state)
 {
     AP_Relay *relay = AP::relay();
