@@ -290,6 +290,12 @@ const AP_Param::GroupInfo AP_Vehicle::var_info[] = {
     AP_SUBGROUPINFO(rpm_sensor, "RPM", 32, AP_Vehicle, AP_RPM),
 #endif
 
+#if AP_ROCKBLOCK_ENABLED
+    // @Group: RCK_
+    // @Path: ../AP_RockBlock/AP_RockBlock.cpp
+    AP_SUBGROUPINFO(rockblock, "RCK_", 33, AP_Vehicle, AP_RockBlock),
+#endif
+
     AP_GROUPEND
 };
 
@@ -380,6 +386,12 @@ void AP_Vehicle::setup()
     // (in particular mavlink which checks during init_ardupilot())
     scripting.init_serialdevice_ports();
 #endif
+#endif
+
+#if AP_ROCKBLOCK_ENABLED
+    // register the virtual MAVLink High Latency port before the GCS
+    // creates its channels in init_ardupilot()
+    rockblock.init_port();
 #endif
 
 #if AP_NETWORKING_ENABLED
@@ -503,6 +515,10 @@ void AP_Vehicle::setup()
 
 #if AP_AIS_ENABLED
     ais.init();
+#endif
+
+#if AP_ROCKBLOCK_ENABLED
+    rockblock.init();
 #endif
 
 #if HAL_NMEA_OUTPUT_ENABLED
@@ -677,6 +693,9 @@ const AP_Scheduler::Task AP_Vehicle::scheduler_tasks[] = {
 #endif
 #if AP_AIS_ENABLED
     SCHED_TASK_CLASS(AP_AIS,       &vehicle.ais,            update,                    5, 100, 249),
+#endif
+#if AP_ROCKBLOCK_ENABLED
+    SCHED_TASK_CLASS(AP_RockBlock, &vehicle.rockblock,      update,                   20, 200, 249),
 #endif
 #if HAL_EFI_ENABLED
     SCHED_TASK_CLASS(AP_EFI,       &vehicle.efi,            update,                   50, 200, 250),
