@@ -115,7 +115,7 @@ Vigil shows it on the boat's diagnostics page.
 
 | Field | Meaning |
 |---|---|
-| `signal_quality` | bars 0-5; 255 = modem not answering |
+| `signal_quality` | bars 0-5, measured live with `AT+CSQ` every 30 s (not the cached `AT+CSQF`); 255 = unknown or modem not answering |
 | `tx_session_pending` | 1 = satellite (high latency) mode on |
 | `rx_session_pending` | 1 = commands waiting at the gateway |
 | `ring_pending` | 1 = ring alert not yet answered |
