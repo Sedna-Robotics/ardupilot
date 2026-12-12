@@ -427,8 +427,109 @@ void AP_Relay::set(const uint8_t instance, const bool value)
         return;
     }
 
+#if AP_RELAY_DUTY_CYCLE_ENABLED
+    // an explicit on/off (GCS, Iridium, mission, script) overrides a duty cycle
+    if (_duty[instance].active) {
+        _duty[instance].active = false;
+        _mode_status_due = true;
+    }
+#endif
+
     set_instance_state(instance, value);
 }
+
+#if AP_RELAY_DUTY_CYCLE_ENABLED
+bool AP_Relay::set_duty_cycle(uint8_t instance, float on_s, float off_s)
+{
+    if (instance >= ARRAY_SIZE(_params) ||
+        _params[instance].function != AP_Relay_Params::FUNCTION::RELAY ||
+        _params[instance].pin == -1) {
+        return false;
+    }
+    if (!isfinite(on_s) || !isfinite(off_s) ||
+        on_s < DUTY_MIN_S || on_s > DUTY_MAX_S ||
+        off_s < DUTY_MIN_S || off_s > DUTY_MAX_S) {
+        return false;
+    }
+    DutyCycle &d = _duty[instance];
+    d.on_ms = uint32_t(on_s * 1000.0f + 0.5f);
+    d.off_ms = uint32_t(off_s * 1000.0f + 0.5f);
+    d.start_ms = AP_HAL::millis64();
+    d.active = true;
+    // switch on now rather than at the next update
+    set_instance_state(instance, true);
+    _mode_status_due = true;
+    return true;
+}
+
+bool AP_Relay::get_duty_cycle(uint8_t instance, uint32_t &on_ms, uint32_t &off_ms) const
+{
+    if (instance >= ARRAY_SIZE(_duty) || !_duty[instance].active) {
+        return false;
+    }
+    on_ms = _duty[instance].on_ms;
+    off_ms = _duty[instance].off_ms;
+    return true;
+}
+
+void AP_Relay::update()
+{
+    const uint64_t now_ms = AP_HAL::millis64();
+    for (uint8_t i = 0; i < ARRAY_SIZE(_duty); i++) {
+        const DutyCycle &d = _duty[i];
+        if (!d.active) {
+            continue;
+        }
+        const uint64_t period_ms = uint64_t(d.on_ms) + d.off_ms;
+        const uint64_t phase_ms = (now_ms - d.start_ms) % period_ms;
+        const bool want_on = phase_ms < d.on_ms;
+        if (get(i) != want_on) {
+            set_instance_state(i, want_on);
+            _mode_status_due = true;
+        }
+    }
+
+    const uint32_t now32 = AP_HAL::millis();
+    if (_mode_status_due || now32 - _last_mode_status_ms >= 5000) {
+        _mode_status_due = false;
+        _last_mode_status_ms = now32;
+        send_mode_status();
+    }
+}
+
+/*
+  RELAY_MODE_STATUS (Sedna dialect): off, on or duty cycling, per relay
+ */
+void AP_Relay::send_mode_status()
+{
+    static_assert(AP_RELAY_NUM_RELAYS <= 16, "Too many relays for RELAY_MODE_STATUS");
+    mavlink_relay_mode_status_t pkt {};
+    pkt.time_boot_ms = AP_HAL::millis();
+    const uint64_t now_ms = AP_HAL::millis64();
+    for (uint8_t i = 0; i < ARRAY_SIZE(_params); i++) {
+        if (!function_valid(_params[i].function)) {
+            continue;
+        }
+        const uint16_t bit = 1U << i;
+        pkt.present |= bit;
+        if (get(i)) {
+            pkt.on |= bit;
+        }
+        const DutyCycle &d = _duty[i];
+        if (!d.active) {
+            continue;
+        }
+        pkt.duty |= bit;
+        pkt.duty_on_s[i] = (d.on_ms + 500U) / 1000U;
+        pkt.duty_off_s[i] = (d.off_ms + 500U) / 1000U;
+        const uint64_t period_ms = uint64_t(d.on_ms) + d.off_ms;
+        const uint64_t phase_ms = (now_ms - d.start_ms) % period_ms;
+        const uint64_t remaining_ms = phase_ms < d.on_ms ? d.on_ms - phase_ms : period_ms - phase_ms;
+        pkt.duty_remaining_s[i] = uint32_t((remaining_ms + 999U) / 1000U);
+    }
+    gcs().send_to_active_channels(MAVLINK_MSG_ID_RELAY_MODE_STATUS, (const char *)&pkt);
+}
+#endif  // AP_RELAY_DUTY_CYCLE_ENABLED
 
 void AP_Relay::toggle(uint8_t instance)
 {

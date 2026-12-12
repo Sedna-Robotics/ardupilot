@@ -28,6 +28,18 @@ MAV_RESULT GCS_MAVLINK::handle_servorelay_message(const mavlink_command_int_t &p
 
 #if AP_RELAY_ENABLED
     case MAV_CMD_DO_SET_RELAY:
+#if AP_RELAY_DUTY_CYCLE_ENABLED
+        // Sedna: param2=2 duty cycles the relay, param3 seconds on, param4
+        // seconds off (MAVLink allows other "setting" values per system)
+        if (is_equal(packet.param2, 2.0f)) {
+            if (handler->do_set_relay_duty_cycle(packet.param1, packet.param3, packet.param4)) {
+                result = MAV_RESULT_ACCEPTED;
+            } else {
+                result = MAV_RESULT_DENIED;
+            }
+            break;
+        }
+#endif
         if (handler->do_set_relay(packet.param1, packet.param2)) {
             result = MAV_RESULT_ACCEPTED;
         }

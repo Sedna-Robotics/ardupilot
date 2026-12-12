@@ -34,6 +34,10 @@ public:
     bool do_set_servo(uint8_t channel, uint16_t pwm);
 #if AP_RELAY_ENABLED
     bool do_set_relay(uint8_t relay_num, uint8_t state);
+#if AP_RELAY_DUTY_CYCLE_ENABLED
+    // duty cycle a relay (Sedna: MAV_CMD_DO_SET_RELAY param2=2)
+    bool do_set_relay_duty_cycle(uint8_t relay_num, float on_s, float off_s);
+#endif
 #endif
     bool do_repeat_servo(uint8_t channel, uint16_t servo_value, int16_t repeat, uint16_t delay_time_ms);
 #if AP_RELAY_ENABLED

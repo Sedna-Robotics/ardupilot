@@ -59,6 +59,25 @@ public:
     // toggle the relay status
     void        toggle(uint8_t instance);
 
+#if AP_RELAY_DUTY_CYCLE_ENABLED
+    /*
+      run a duty cycle on a relay: on for on_s, off for off_s, repeating,
+      starting with the on phase. Any on/off/toggle (set()) cancels it.
+      Returns false for a relay that is not a plain relay or bad times.
+     */
+    bool        set_duty_cycle(uint8_t instance, float on_s, float off_s);
+
+    // true if the relay is duty cycling; times in ms
+    bool        get_duty_cycle(uint8_t instance, uint32_t &on_ms, uint32_t &off_ms) const;
+
+    // run duty cycles and send RELAY_MODE_STATUS; call at 10Hz
+    void        update();
+
+    // limits for one phase of a duty cycle
+    static constexpr float DUTY_MIN_S = 1.0f;
+    static constexpr float DUTY_MAX_S = 7 * 24 * 3600.0f;
+#endif
+
     // check settings are valid
     bool arming_checks(size_t buflen, char *buffer) const;
     
@@ -81,6 +100,18 @@ private:
     static AP_Relay *singleton;
 
     AP_Relay_Params _params[AP_RELAY_NUM_RELAYS];
+
+#if AP_RELAY_DUTY_CYCLE_ENABLED
+    struct DutyCycle {
+        uint64_t start_ms;  // start of the first on phase
+        uint32_t on_ms;
+        uint32_t off_ms;
+        bool active;
+    } _duty[AP_RELAY_NUM_RELAYS];
+    uint32_t _last_mode_status_ms;
+    bool _mode_status_due;
+    void send_mode_status();
+#endif
 
     // Return true if function is valid
     bool function_valid(AP_Relay_Params::FUNCTION function) const;
