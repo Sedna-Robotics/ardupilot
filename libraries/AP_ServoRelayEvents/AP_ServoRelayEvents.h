@@ -35,7 +35,7 @@ public:
 #if AP_RELAY_ENABLED
     bool do_set_relay(uint8_t relay_num, uint8_t state);
 #if AP_RELAY_DUTY_CYCLE_ENABLED
-    // duty cycle a relay (Sedna: MAV_CMD_DO_SET_RELAY param2=2)
+    // duty cycle a relay (Sedna: MAV_CMD_DO_SET_RELAY param2=3)
     bool do_set_relay_duty_cycle(uint8_t relay_num, float on_s, float off_s);
 #endif
 #endif

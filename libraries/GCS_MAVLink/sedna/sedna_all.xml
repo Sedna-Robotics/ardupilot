@@ -13,7 +13,7 @@
   <include>../../../modules/mavlink/message_definitions/v1.0/all.xml</include>
   <messages>
     <message id="12118" name="RELAY_MODE_STATUS">
-      <description>How each relay is being driven, sent by the autopilot (Sedna ArduPilot AP_Relay) every 5 s and at once when a relay's mode changes. Element and bit i is RELAY(i+1), the instance MAV_CMD_DO_SET_RELAY param1 uses. A relay is in one of three states: off, on, or duty cycling (MAV_CMD_DO_SET_RELAY param2=2 with param3 seconds on and param4 seconds off, starting with the on phase). Any plain on/off command (param2=0/1) cancels a duty cycle.</description>
+      <description>How each relay is being driven, sent by the autopilot (Sedna ArduPilot AP_Relay) every 5 s and at once when a relay's mode changes. Element and bit i is RELAY(i+1), the instance MAV_CMD_DO_SET_RELAY param1 uses. A relay is in one of three states: off, on, or duty cycling (MAV_CMD_DO_SET_RELAY param2=3 with param3 seconds on and param4 seconds off, starting with the on phase; 2 still toggles). Any plain on/off command (param2=0/1) cancels a duty cycle.</description>
       <field type="uint32_t" name="time_boot_ms" units="ms">Timestamp (time since autopilot boot).</field>
       <field type="uint16_t" name="present">Bitmask of configured relays.</field>
       <field type="uint16_t" name="on">Bitmask of relays whose output is on now (also during a duty cycle's on phase).</field>
