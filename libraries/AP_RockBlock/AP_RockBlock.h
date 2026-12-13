@@ -85,6 +85,7 @@ private:
         NO_ACK_REPORT    = (1U << 0), // don't bring a session forward to report command results
         ACCEPT_FIRST_MT  = (1U << 1), // act on MT messages that were queued before high latency was enabled
         DEBUG            = (1U << 2), // extra status texts
+        SEPARATE_ACKS    = (1U << 3), // always send COMMAND_ACK frames, never fold one into HIGH_LATENCY2
     };
     bool option_set(Option o) const { return (uint16_t(_options.get()) & uint16_t(o)) != 0; }
 

@@ -21,7 +21,7 @@ The driver sits between that port and the modem:
 
 | Direction | What |
 |---|---|
-| Boat → Iridium (MO) | latest HIGH_LATENCY2 as MAVLink 1 (50 bytes = 1 credit), plus the autopilot's COMMAND_ACKs since the last report (11 bytes each) |
+| Boat → Iridium (MO) | latest HIGH_LATENCY2 as MAVLink 1 (50 bytes = 1 credit). A single command result is folded into it (`custom1` = MAV_RESULT + 1, `custom2` = the MAV_CMD's low byte), and the iridium bridge turns it back into a COMMAND_ACK. Several results go as COMMAND_ACK frames (11 bytes each), as they all do with `RCK_OPTIONS` bit 3 (SeparateAcks) |
 | Iridium → boat (MT) | raw MAVLink 1 or 2 frames (up to 270 bytes per message), fed to the GCS code |
 
 Sessions:
@@ -129,7 +129,7 @@ STATUSTEXT is used only for events:
 - lost or overflowing uplinks;
 - modem or configuration faults (repeated every 5 min while they last).
 
-`RCK_OPTIONS` bit 2 (Debug) adds per-session, IMEI and discard texts.
+`RCK_OPTIONS` bit 2 (Debug) adds per-session, IMEI and discard texts. Bit 3 (SeparateAcks) always sends command results as COMMAND_ACK frames instead of folding one into HIGH_LATENCY2; use it with a bridge that does not unfold them.
 
 Dataflash `RCK` logs one record per session: MO/MT status, MOMSN/MTMSN,
 queue, bytes, signal, duration and failure reason.
@@ -149,8 +149,9 @@ While on satellite:
 - Activation: 1 credit, once.
 - Disarmed and idle: nothing.
 - Each command: 1 credit for the command (2 if several are batched into one
-  message over 50 bytes), plus 2 for the reply (HIGH_LATENCY2 is 50 bytes,
-  and the acks push it into a second credit). SET_MODE has no ack.
+  message over 50 bytes), plus 1 for the reply: its result rides inside the
+  50-byte HIGH_LATENCY2. Several results in one reply go as COMMAND_ACK
+  frames, which push it into a second credit. SET_MODE has no ack.
 - Armed: 1 credit every 10 minutes, about 144 a day.
 
 Nothing is spent while the normal link is up.
@@ -175,7 +176,7 @@ The test covers:
 - ring alerts re-enabled after a modem reset;
 - MAVLink 1 framing;
 - stale-command discard;
-- command execution and ack reporting;
+- command execution and ack reporting: a single result folded into a 50-byte HIGH_LATENCY2, several as COMMAND_ACK frames, and SeparateAcks;
 - mailbox drain;
 - corrupted MT checksum;
 - modem reset with line noise;
