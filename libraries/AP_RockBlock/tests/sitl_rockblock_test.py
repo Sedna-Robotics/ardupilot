@@ -230,18 +230,20 @@ def main():
               "ring alert answered with AT+SBDIXA within %.0fs" % (time.time() - t0))
         check(bool(wait_for(lambda: not modem.gateway_mt, 15)), "command collected through the ring alert")
         got = wait_for(lambda: [p for _, p in modem.sent_mo[n_mo:]
-                                if any(m.get_type() == "COMMAND_ACK" for m in parse_mo(p))], 45)
+                                if any(m.get_type() == "HIGH_LATENCY2" and m.custom1 != 0 for m in parse_mo(p))], 45)
         check(bool(got), "boat replied with a report although disarmed (%.0fs after the command)" % (time.time() - t0))
         if got:
             ms = parse_mo(got[0])
-            acks = [m for m in ms if m.get_type() == "COMMAND_ACK"]
             hl2s = [m for m in ms if m.get_type() == "HIGH_LATENCY2"]
-            check(any(a.command == 181 and a.result == 0 for a in acks), "DO_SET_RELAY accepted")
+            # one result (SET_MODE has no ack) is folded into HL2: 50 bytes, 1 credit
+            check(len(got[0]) == 50 and len(ms) == 1, "reply is HL2 alone, 50 bytes (%d bytes, %d frames)" % (len(got[0]), len(ms)))
+            check(bool(hl2s) and hl2s[0].custom1 == 1 and (hl2s[0].custom2 & 0xFF) == 181,
+                  "DO_SET_RELAY accepted, folded into HL2 custom1/custom2")
             check(bool(hl2s) and hl2s[0].custom_mode == 4, "report HL2 shows HOLD mode after uplinked SET_MODE")
         check(bool(wait_for(lambda: [h for h in gcs.heartbeats[-3:] if h.custom_mode == 4], 5)),
               "vehicle is in HOLD on the normal link too")
-        # 2 commands (63 bytes) = 2 credits; reply HL2 + 2 acks (72 bytes) = 2 credits
-        check(modem.credits - c0 <= 4, "two commands + reply cost %d credits" % (modem.credits - c0))
+        # 2 commands (63 bytes) = 2 credits; reply HL2 with the result folded in (50 bytes) = 1 credit
+        check(modem.credits - c0 <= 3, "two commands + reply cost %d credits" % (modem.credits - c0))
         s0 = modem.sessions
         time.sleep(45)
         check(modem.sessions == s0, "silent again after the reply")
@@ -269,6 +271,26 @@ def main():
         check(bool(wait_for(lambda: len(modem.sent_mo) > n_mo, 40)), "one report after the drain")
         time.sleep(5)
         check(len(modem.sent_mo) == n_mo + 1, "exactly one report for the batch (%d)" % (len(modem.sent_mo) - n_mo))
+        if len(modem.sent_mo) > n_mo:
+            ms = parse_mo(modem.sent_mo[n_mo][1])
+            hl2s = [m for m in ms if m.get_type() == "HIGH_LATENCY2"]
+            acks = [m for m in ms if m.get_type() == "COMMAND_ACK"]
+            check(len(acks) == 3 and bool(hl2s) and hl2s[0].custom1 == 0,
+                  "several results go as COMMAND_ACK frames, none folded (%d acks)" % len(acks))
+
+        # ---- RCK_OPTIONS SeparateAcks: one result still goes as its own frame ----
+        gcs.set_param("RCK_OPTIONS", 8)
+        n_mo = len(modem.sent_mo)
+        modem.queue_mt(mt_frames(mav2.MAVLink_command_long_message(
+            SYSID, 1, mavutil.mavlink.MAV_CMD_DO_SET_RELAY, 0, 0, 0, 0, 0, 0, 0, 0)))
+        got = wait_for(lambda: modem.sent_mo[n_mo:], 60)
+        if got:
+            ms = parse_mo(got[0][1])
+            check([m.get_type() for m in ms] == ["HIGH_LATENCY2", "COMMAND_ACK"] and ms[0].custom1 == 0,
+                  "SeparateAcks: HL2 plus a COMMAND_ACK frame")
+        else:
+            check(False, "SeparateAcks: report sent")
+        gcs.set_param("RCK_OPTIONS", 0)
 
         # ---- corrupted MT checksum on a ring-triggered read ----
         time.sleep(5)

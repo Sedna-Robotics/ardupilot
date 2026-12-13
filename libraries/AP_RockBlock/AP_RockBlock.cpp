@@ -106,7 +106,7 @@ const AP_Param::GroupInfo AP_RockBlock::var_info[] = {
     // @Param: OPTIONS
     // @DisplayName: RockBLOCK options
     // @Description: Options. NoAckReport: don't run an extra session to report results after acting on uplinked commands (results then go out with the next periodic report). AcceptFirstMT: act on commands already queued at the gateway when high latency mode is enabled (by default everything collected until the gateway queue is first empty is discarded, as it may have been queued long ago). Debug: extra status texts.
-    // @Bitmask: 0:NoAckReport,1:AcceptFirstMT,2:Debug
+    // @Bitmask: 0:NoAckReport,1:AcceptFirstMT,2:Debug,3:SeparateAcks
     // @User: Advanced
     AP_GROUPINFO("OPTIONS", 7, AP_RockBlock, _options, 0),
 
@@ -446,12 +446,30 @@ uint16_t AP_RockBlock::encode_mavlink1(uint8_t *buf, uint16_t space, uint8_t seq
 uint16_t AP_RockBlock::build_mo(uint8_t *buf, uint16_t space, uint32_t now_ms)
 {
     uint16_t len = 0;
-    if (_hl2_ms != 0 && now_ms - _hl2_ms <= HL2_MAX_AGE_MS) {
-        len += encode_mavlink1(&buf[len], space - len, _mo_seq++, _hl2_sysid, _hl2_compid,
-                               MAVLINK_MSG_ID_HIGH_LATENCY2, (const uint8_t *)&_hl2,
-                               MAVLINK_MSG_ID_HIGH_LATENCY2_LEN);
-    }
     _acks_in_flight = 0;
+    const bool have_hl2 = _hl2_ms != 0 && now_ms - _hl2_ms <= HL2_MAX_AGE_MS;
+    if (have_hl2) {
+        mavlink_high_latency2_t hl2 = _hl2;
+        // One command result rides in HIGH_LATENCY2's spare custom fields,
+        // so the report stays at 50 bytes (1 credit) instead of 61 (2):
+        //   custom1 = MAV_RESULT + 1 (0 = no result folded in)
+        //   custom2 = low byte of the MAV_CMD
+        // The iridium bridge knows which command it uplinked and turns
+        // these back into a COMMAND_ACK. Several results go as frames.
+        if (_num_acks == 1 && !option_set(Option::SEPARATE_ACKS) &&
+            _acks[0].sysid == _hl2_sysid && _acks[0].compid == _hl2_compid &&
+            _acks[0].ack.result < 127) {
+            hl2.custom1 = int8_t(_acks[0].ack.result + 1);
+            hl2.custom2 = int8_t(uint8_t(_acks[0].ack.command & 0xFF));
+            _acks_in_flight = 1;
+        }
+        len += encode_mavlink1(&buf[len], space - len, _mo_seq++, _hl2_sysid, _hl2_compid,
+                               MAVLINK_MSG_ID_HIGH_LATENCY2, (const uint8_t *)&hl2,
+                               MAVLINK_MSG_ID_HIGH_LATENCY2_LEN);
+        if (_acks_in_flight == 1) {
+            return len;
+        }
+    }
     for (uint8_t i = 0; i < _num_acks; i++) {
         // MAVLink 1 COMMAND_ACK is command + result (the first 3 bytes)
         const uint16_t n = encode_mavlink1(&buf[len], space - len, _mo_seq++, _acks[i].sysid, _acks[i].compid,
