@@ -287,7 +287,14 @@ void NavEKF3_core::SelectMagFusion()
     // Handle case where we are using GPS yaw sensor instead of a magnetomer
     if (yaw_source_last == AP_NavEKF_Source::SourceYaw::GPS || yaw_source_last == AP_NavEKF_Source::SourceYaw::GPS_COMPASS_FALLBACK) {
         bool have_fused_gps_yaw = false;
+        // GPS yaw always falls back to compass (EK3_OPTIONS bit 3): the compass may be
+        // some way off the GPS heading, so take GPS yaw back with a reset, not a blend
+        const bool always_fallback = yaw_source_last == AP_NavEKF_Source::SourceYaw::GPS_COMPASS_FALLBACK &&
+                                     frontend->option_is_enabled(NavEKF3::Option::GPSYawAlwaysFallBackToCompass);
         if (storedYawAng.recall(yawAngDataDelayed,imuDataDelayed.time_ms)) {
+            if (always_fallback && gps_yaw_mag_fallback_active) {
+                yaw_source_reset = true;
+            }
             if (tiltAlignComplete && (!yawAlignComplete || yaw_source_reset)) {
                 alignYawAngle(yawAngDataDelayed);
                 yaw_source_reset = false;
@@ -317,8 +324,10 @@ void NavEKF3_core::SelectMagFusion()
                 }
                 lastSynthYawTime_ms = imuSampleTime_ms;
             }
-        } else if (tiltAlignComplete && yawAlignComplete && onGround && imuSampleTime_ms - last_gps_yaw_fuse_ms > 10000) {
+        } else if (tiltAlignComplete && yawAlignComplete && onGround && imuSampleTime_ms - last_gps_yaw_fuse_ms > 10000 &&
+                   !(always_fallback && gps_yaw_mag_fallback_active)) {
             // handle scenario where we were using GPS yaw previously, but the yaw fusion has timed out.
+            // (Not while fused onto the compass instead: that would reset the yaw to it every cycle.)
             yaw_source_reset = true;
         }
 
@@ -346,17 +355,23 @@ void NavEKF3_core::SelectMagFusion()
             // don't fallback to magnetometer fusion for 10s
             return;
         }
-        if (!gps_yaw_mag_fallback_ok) {
-            // mag was not consistent enough with GPS to use it as
-            // fallback
-            return;
-        }
-        if (!inFlight) {
-            // don't fall back if not flying but reset to GPS yaw if it becomes available
-            return;
+        if (!always_fallback) {
+            if (!gps_yaw_mag_fallback_ok) {
+                // mag was not consistent enough with GPS to use it as
+                // fallback
+                return;
+            }
+            if (!inFlight) {
+                // don't fall back if not flying but reset to GPS yaw if it becomes available
+                return;
+            }
         }
         if (!gps_yaw_mag_fallback_active) {
             gps_yaw_mag_fallback_active = true;
+            if (always_fallback && yawAlignComplete) {
+                // align once to the compass: the yaw may have drifted without GPS yaw
+                yaw_source_reset = true;
+            }
             GCS_SEND_TEXT(MAV_SEVERITY_INFO, "EKF3 IMU%u yaw fallback active",(unsigned)imu_index);
         }
         // fall through to magnetometer fusion
