@@ -105,12 +105,19 @@ MAV1_RC_CHAN 2
 # GPS on the GPS1 port (SERIAL3), e.g. a ZED-X20D dual-antenna receiver.
 # GPS1_MB_TYPE 1 lets the X20D's dual-antenna heading through; the DroneCAN
 # backend only reads it for a dual-antenna DroneCAN GPS, so a single-antenna
-# one is unaffected. EK3_SRC1_YAW 3 takes yaw from GPS heading when there is
-# one and falls back to the compass otherwise. Per boat on an X20D boat: the
-# antenna geometry GPS1_MB_OFS_X/Y/Z and GPS1_POS_X/Y/Z.
+# one is unaffected.
+# Yaw: GPS heading when there is one, the compass otherwise. EK3_SRC1_YAW 3 is
+# GPS yaw with compass fallback, and EK3_OPTIONS 8 (bit 3) makes that fallback
+# happen whenever GPS yaw has been missing for 10 s - on the ground, at the dock,
+# and on a boat whose GPS never gives yaw (Location One, or an X20D without a
+# fixed baseline). Stock EKF3 only falls back in flight after checking the
+# compass against GPS yaw, so such boats kept their boot heading and drifted.
+# Per boat on an X20D boat: the antenna geometry GPS1_MB_OFS_X/Y/Z and
+# GPS1_POS_X/Y/Z.
 GPS1_TYPE 1
 GPS1_MB_TYPE 1
 EK3_SRC1_YAW 3
+EK3_OPTIONS 8
 GPS1_POS_X 1.05
 GPS1_POS_Z 0.2
 GPS_AUTO_CONFIG 2
