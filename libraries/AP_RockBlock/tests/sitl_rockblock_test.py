@@ -179,7 +179,11 @@ def main():
         check(all(c in modem.commands for c in ["AT", "ATE0", "AT&K0", "AT+SBDMTA=1", "AT+SBDAREG=0", "AT+SBDD2", "AT+CGSN"]),
               "configuration command sequence sent")
         st = wait_for(lambda: [m for m in gcs.isbd if m.signal_quality == 4], 20)
-        check(bool(st), "ISBD_LINK_STATUS on normal link reports signal 4")
+        check(bool(st), "ISBD_LINK_STATUS on normal link reports the live signal (4, from AT+CSQ)")
+        check("AT+CSQ" in modem.commands and "AT+CSQF" not in modem.commands,
+              "signal read with live AT+CSQ, never the cached AT+CSQF")
+        check(not [m for m in gcs.isbd if m.signal_quality == modem.cached_signal],
+              "cached AT+CSQF value never reported")
         check(bool(st) and st[-1].tx_session_pending == 0, "ISBD_LINK_STATUS: satellite mode off while the link is up")
 
         # ---- link up: no satellite traffic ----

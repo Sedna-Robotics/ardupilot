@@ -224,7 +224,10 @@ void AP_RockBlock_SBD::update(uint32_t now_ms)
             if (now_ms == 0) {
                 _last_signal_ms = 1;
             }
-            send_cmd("AT+CSQF\r", Step::SIGNAL, Wait::OK, CMD_TIMEOUT_MS, now_ms);
+            // AT+CSQ measures the signal now (usually within 2 s). AT+CSQF
+            // only returns the modem's last cached value, which can show
+            // bars long after the sky view is gone.
+            send_cmd("AT+CSQ\r", Step::SIGNAL, Wait::OK, SIGNAL_TIMEOUT_MS, now_ms);
         }
         break;
     case State::CONFIG:
@@ -346,9 +349,9 @@ bool AP_RockBlock_SBD::parse_sbdix(const char *line)
     return true;
 }
 
-bool AP_RockBlock_SBD::parse_csqf(const char *line)
+bool AP_RockBlock_SBD::parse_csq(const char *line)
 {
-    const char *p = line + strlen("+CSQF:");
+    const char *p = line + strlen("+CSQ:");
     while (*p == ' ') {
         p++;
     }
@@ -444,7 +447,7 @@ void AP_RockBlock_SBD::process_line(const char *line, uint32_t now_ms)
         }
         return;
     case Step::SIGNAL:
-        if (strncmp(line, "+CSQF:", 6) == 0 && parse_csqf(line)) {
+        if (strncmp(line, "+CSQ:", 5) == 0 && parse_csq(line)) {
             _signal_ms = now_ms;
             _step_got_value = true;
         }

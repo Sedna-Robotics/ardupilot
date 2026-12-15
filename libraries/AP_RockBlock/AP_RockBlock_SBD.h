@@ -111,6 +111,9 @@ public:
     static constexpr uint32_t PROBE_INTERVAL_MS = 5000;
     static constexpr uint32_t SIGNAL_INTERVAL_MS = 30000;
     static constexpr uint32_t SIGNAL_STALE_MS = 120000;
+    // AT+CSQ answers within ~2 s, but can take longer while the modem is
+    // acquiring the network
+    static constexpr uint32_t SIGNAL_TIMEOUT_MS = 15000;
     static constexpr uint32_t RESYNC_QUIET_MS = 500;
     static constexpr uint32_t RESYNC_MAX_MS = 3000;
 
@@ -132,7 +135,7 @@ private:
         AREG_CFG,       // AT+SBDAREG=0 (no automatic registration)
         CLEAR_BOTH,     // AT+SBDD2
         READ_IMEI,      // AT+CGSN
-        SIGNAL,         // AT+CSQF
+        SIGNAL,         // AT+CSQ (live, not the cached AT+CSQF)
         WRITE_MO_CMD,   // AT+SBDWB=n -> READY
         WRITE_MO_DATA,  // <payload><checksum> -> 0 OK
         CLEAR_MO,       // AT+SBDD0
@@ -161,7 +164,7 @@ private:
     void enter_unprobed(uint32_t now_ms, bool probe_now);
     void start_resync(uint32_t now_ms);
     bool parse_sbdix(const char *line);
-    bool parse_csqf(const char *line);
+    bool parse_csq(const char *line);
     bool parse_imei(const char *line);
 
     AP_HAL::UARTDriver *_uart;

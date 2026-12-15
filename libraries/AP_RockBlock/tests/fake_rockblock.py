@@ -42,7 +42,9 @@ class FakeRockBlock:
         self.gateway_mt = []          # queued MT payloads (bytes)
         self.sent_mo = []             # (time, payload) delivered to the gateway
         self.sessions = 0
-        self.signal = 4
+        self.signal = 4               # live signal (AT+CSQ)
+        self.cached_signal = 5        # stale value returned by AT+CSQF
+        self.csq_delay = 1.0          # AT+CSQ measures before answering
         self.sbdix_status = []        # MO statuses for upcoming sessions (default 0)
         self.sbdix_delay = 1.0
         self.corrupt_next_sbdrb = 0
@@ -202,7 +204,10 @@ class FakeRockBlock:
         elif cmd == b"AT+CGSN":
             self._reply(self.IMEI, b"OK")
         elif cmd == b"AT+CSQF":
-            self._reply(b"+CSQF:%d" % self.signal, b"OK")
+            self._reply(b"+CSQF:%d" % self.cached_signal, b"OK")
+        elif cmd == b"AT+CSQ":
+            time.sleep(self.csq_delay)
+            self._reply(b"+CSQ:%d" % self.signal, b"OK")
         elif cmd.startswith(b"AT+SBDWB="):
             n = int(cmd[9:])
             if n < 1 or n > 340:
