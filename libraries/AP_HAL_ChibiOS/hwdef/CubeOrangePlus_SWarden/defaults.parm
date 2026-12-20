@@ -118,6 +118,10 @@ GPS1_TYPE 1
 GPS1_MB_TYPE 1
 EK3_SRC1_YAW 3
 EK3_OPTIONS 8
+# Height from GPS, not the barometer: on a boat the baro only drifts (warden-8, 2026-12-19: 4 m in an
+# hour as the Cube warmed). With RTK the EKF height then tracks the antenna to ~1 cm, so the 8 Hz
+# GLOBAL_POSITION_INT carries heave for the sonar logs at no extra MAVLink traffic.
+EK3_SRC1_POSZ 3
 GPS1_POS_X 1.05
 # Body frame is z-down: the antenna sits 0.2 m above the CG, so Z is negative.
 GPS1_POS_Z -0.2
