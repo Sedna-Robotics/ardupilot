@@ -122,6 +122,10 @@ GPS1_POS_X 1.05
 # Body frame is z-down: the antenna sits 0.2 m above the CG, so Z is negative.
 GPS1_POS_Z -0.2
 GPS_AUTO_CONFIG 2
+# 10 Hz solutions (default 200 ms = 5 Hz). Only the receiver/EKF rate changes: GPS_RAW_INT stays
+# on the MAV1_EXT_STAT stream rate, so no extra MAVLink traffic leaves the boat. Tested on
+# warden-8's ZED-X20D 2026-12-20: 10.2 solutions/s, RTK fixed (applied at the next boot).
+GPS1_RATE_MS 100
 GPS_NAVFILTER 5
 
 # --- compass ---
