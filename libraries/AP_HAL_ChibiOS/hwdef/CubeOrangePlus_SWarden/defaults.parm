@@ -119,7 +119,8 @@ GPS1_MB_TYPE 1
 EK3_SRC1_YAW 3
 EK3_OPTIONS 8
 GPS1_POS_X 1.05
-GPS1_POS_Z 0.2
+# Body frame is z-down: the antenna sits 0.2 m above the CG, so Z is negative.
+GPS1_POS_Z -0.2
 GPS_AUTO_CONFIG 2
 GPS_NAVFILTER 5
 
