@@ -152,6 +152,9 @@ RC1_DZ 30
 RC3_DZ 30
 RC4_DZ 30
 RC5_OPTION 153
+# mode switch (MODE_CH 8): position 4 Acro, position 6 Loiter, the others Manual
+MODE4 1
+MODE6 5
 
 # --- navigation and speed ---
 INITIAL_MODE 4
@@ -189,6 +192,8 @@ PSC_DRIFT_EN 1
 # --- failsafes and arming ---
 # FS_THR_ENABLE kept from the previous board defaults; Warden-7 uses 2
 FS_THR_ENABLE 0
+# SmartRTL, or RTL if there is no SmartRTL path (firmware default is Hold)
+FS_ACTION 3
 FS_EKF_ACTION 2
 ARMING_RUDDER 0
 # fleet setting: skip most pre-arm checks, including IMU/compass calibration,
